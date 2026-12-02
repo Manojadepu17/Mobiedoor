@@ -6,7 +6,7 @@ import {
   ArrowRight, ArrowUp, BadgeCheck, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, CircleHelp,
   Clock3, Facebook, Gamepad2, Headphones, Instagram, Laptop, Leaf, Linkedin, Menu, PackageCheck, Recycle,
   Search, ShieldCheck, Smartphone, Sparkles, SlidersHorizontal, Tablet, Truck, Watch, Wrench, Mail,
-  X, Youtube, LogOut, LayoutDashboard, Plus, Trash2, Users, type LucideIcon,
+  X, Youtube, LogOut, LayoutDashboard, Plus, Trash2, Users, Home as HomeIcon, ShoppingBag, UserRound, type LucideIcon,
 } from "lucide-react";
 import Cropper, { type Area, type Point } from "react-easy-crop";
 import { adminPricesToPaise, discountPercent, formatInr, inrToPaise, paiseToInr } from "./price";
@@ -30,6 +30,10 @@ import {
   resolveAuthQueryState,
   runAuthSubmission,
 } from "./auth-reliability";
+import { AuthStatusUnavailable } from "./auth-status";
+import SellMobilePage from "./features/sell-mobile/SellMobilePage";
+import AdminSellMobilePage from "./features/sell-mobile/AdminSellMobilePage";
+import { SELL_MOBILE_ADMIN_ROUTE, SELL_MOBILE_ROUTE } from "./features/sell-mobile/routes";
 import {
   catalogueRetryCount,
   catalogueRetryDelay,
@@ -62,7 +66,7 @@ type AuthUser = { id: string; name: string; email: string; role: "FOUNDER" | "AD
 function useAuthUserQuery() {
   return useQuery<AuthUser>({
     queryKey: AUTH_USER_QUERY_KEY,
-    queryFn: () => apiRequest<AuthUser>("/auth/me").then(result => result.data),
+    queryFn: ({ signal }) => apiRequest<AuthUser>("/auth/me", { signal }).then(result => result.data),
     retry: false,
   });
 }
@@ -237,7 +241,7 @@ function Header() {
       </div>
       <form className="nav-search" role="search" onSubmit={submitSearch}><Search size={16} aria-hidden="true" /><input value={search} onChange={event => setSearch(event.target.value)} aria-label="Search devices" placeholder="Search devices" /><button type="submit" aria-label="Submit device search"><ArrowRight size={15} /></button></form>
       <Link className="nav-cta" to="/trade-in" onClick={() => setOpen(false)}>Trade in <ArrowRight size={15} /></Link>
-      {authState.status === "authenticated" ? <><Link className="nav-account" to={authState.user.role === "CUSTOMER" ? "/account" : authState.user.role === "STAFF" ? "/staff" : "/admin"} onClick={() => setOpen(false)}>{authState.user.name} <LayoutDashboard size={15} /></Link><button className="nav-logout" type="button" onClick={() => logout.mutate()} disabled={logout.isPending}>{logout.isPending ? "Signing out..." : "Logout"}</button></> : authState.status === "unavailable" ? <span className="admin-muted" role="status">Account status temporarily unavailable</span> : authState.status === "unauthenticated" ? <><Link className="nav-auth" to="/login" onClick={() => setOpen(false)}>Sign In</Link><Link className="nav-cta" to="/register" onClick={() => setOpen(false)}>Register <ArrowRight size={15} /></Link></> : null}
+      {authState.status === "authenticated" ? <><Link className="nav-account" to={authState.user.role === "CUSTOMER" ? "/account" : authState.user.role === "STAFF" ? "/staff" : "/admin"} onClick={() => setOpen(false)}>{authState.user.name} <LayoutDashboard size={15} /></Link><button className="nav-logout" type="button" onClick={() => logout.mutate()} disabled={logout.isPending}>{logout.isPending ? "Signing out..." : "Logout"}</button></> : authState.status === "unavailable" ? <AuthStatusUnavailable isRetrying={me.isFetching} onRetry={() => { void me.refetch(); }} /> : authState.status === "unauthenticated" ? <><Link className="nav-auth" to="/login" onClick={() => setOpen(false)}>Sign In</Link><Link className="nav-cta" to="/register" onClick={() => setOpen(false)}>Register <ArrowRight size={15} /></Link></> : null}
     </nav>
     <button className="menu-toggle" type="button" aria-controls="primary-navigation" aria-expanded={open} onClick={() => setOpen(!open)} aria-label={open ? "Close menu" : "Open menu"}>{open ? <X /> : <Menu />}</button>
   </div></header>;
@@ -247,7 +251,7 @@ function Footer() {
   return <footer className="footer"><div className="container footer-grid">
     <div><Logo /><p className="footer-intro">Refurbished devices, clear listing details, and a second life for good technology.</p><div className="socials"><a href="https://instagram.com" aria-label="Instagram"><Instagram size={17} /></a><a href="https://linkedin.com" aria-label="LinkedIn"><Linkedin size={17} /></a><a href="https://youtube.com" aria-label="YouTube"><Youtube size={17} /></a><a href="https://facebook.com" aria-label="Facebook"><Facebook size={17} /></a></div></div>
     <div><h3>Explore</h3><Link to="/about">Our story</Link><Link to="/services">What we do</Link><Link to={SHOP_ROUTE}>Shop devices</Link><Link to="/how-it-works">How it works</Link></div>
-    <div><h3>Support</h3><Link to="/contact">Contact us</Link><Link to="/trade-in">Trade in a device</Link><Link to="/partnership">Partner with MobieDoor</Link></div>
+    <div><h3>Support</h3><Link to="/contact">Contact us</Link><Link to="/sell-mobile">Sell your mobile</Link><Link to="/trade-in">Trade in a device</Link><Link to="/partnership">Partner with MobieDoor</Link></div>
     <div><h3>Stay in the loop</h3><p className="footer-small">Newsletter signup is not configured yet. For device or order questions, contact our team.</p><FooterContactLink /></div>
   </div><div className="container footer-bottom"><span>© 2026 MobieDoor Technologies. Built for a better tomorrow.</span><span>Privacy &nbsp;·&nbsp; Terms</span></div></footer>;
 }
@@ -318,9 +322,29 @@ function useVisualCardReveal() {
   }, []);
 }
 
+function MobileFloatingNavigation() {
+  const items = [
+    { label: "Home", to: "/", icon: HomeIcon, end: true },
+    { label: "Buy", to: "/devices", icon: ShoppingBag },
+    { label: "Sell", to: "/sell-mobile", icon: Smartphone },
+    { label: "Repair", to: "/services", icon: Wrench },
+    { label: "Profile", to: "/account", icon: UserRound },
+  ];
+  return (
+    <nav className="mobile-floating-nav" aria-label="Mobile navigation">
+      {items.map(({ label, to, icon: Icon, end }) => (
+        <NavLink key={label} to={to} end={end} className={({ isActive }) => isActive ? "active" : ""}>
+          <Icon size={20} aria-hidden="true" />
+          <span>{label}</span>
+        </NavLink>
+      ))}
+    </nav>
+  );
+}
+
 function Layout({ children }: { children: React.ReactNode }) {
   useVisualCardReveal();
-  return <><Header /><main>{children}</main><Footer /><BackToTop /></>;
+  return <><Header /><main>{children}</main><Footer /><BackToTop /><MobileFloatingNavigation /></>;
 }
 function SectionHeading({ eyebrow, title, text, action, id }: { eyebrow: string; title: string; text?: string; action?: React.ReactNode; id?: string }) {
   return <div className="section-heading"><div><p className="eyebrow">{eyebrow}</p><h2 id={id}>{title}</h2>{text && <p className="section-lead">{text}</p>}</div>{action}</div>;
@@ -689,6 +713,11 @@ function HomeHero() {
               <div className="hero-actions">
                 <Button to={categoryHref(slide.category, categories)}>Shop now</Button>
                 <Button to={SHOP_ROUTE} variant="outline">Explore devices</Button>
+                <Link className="button hero-sell-mobile-button" to="/sell-mobile">
+                  <Smartphone size={17} aria-hidden="true" />
+                  <span>Sell Mobile</span>
+                  <ArrowRight size={16} aria-hidden="true" />
+                </Link>
               </div>
               <div className="hero-proof"><span><CircleCheck size={16} /> Live listings, lower prices</span></div>
             </div>
@@ -1314,7 +1343,7 @@ function ImageUpload({ initialUrl, onUploaded, onRemoved }: { initialUrl?: strin
   </div>;
 }
 
-function App() { return <Routes><Route path="/login" element={<Login />} /><Route path="/admin/login" element={<Login />} /><Route path="/register" element={<Register />} /><Route path="/setup" element={<InitialSetup />} /><Route path="/account" element={<Account />} /><Route path="/admin/products/new" element={<AdminProductForm />} /><Route path="/admin/products/:productId/edit" element={<AdminProductEdit />} /><Route path="/admin/*" element={<AdminDashboard />} /><Route path="/staff/*" element={<AdminDashboard />} /><Route path="*" element={<Layout><Routes><Route path="/" element={<Home />} /><Route path="/about" element={<About />} /><Route path="/services" element={<Services />} /><Route path="/products" element={<Products />} /><Route path="/devices" element={<Products />} /><Route path="/products/:slug" element={<ProductDetails />} /><Route path="/trade-in" element={<FormPage type="trade" />} /><Route path="/partnership" element={<FormPage type="partner" />} /><Route path="/contact" element={<Contact />} /><Route path="/how-it-works" element={<HowItWorks />} /><Route path="*" element={<Home />} /></Routes></Layout>} /></Routes>; }
+function App() { return <Routes><Route path="/login" element={<Login />} /><Route path="/admin/login" element={<Login />} /><Route path="/register" element={<Register />} /><Route path="/setup" element={<InitialSetup />} /><Route path="/account" element={<Account />} /><Route path="/admin/products/new" element={<AdminProductForm />} /><Route path="/admin/products/:productId/edit" element={<AdminProductEdit />} /><Route path={SELL_MOBILE_ADMIN_ROUTE} element={<AdminSellMobilePage />} /><Route path="/admin/*" element={<AdminDashboard />} /><Route path="/staff/*" element={<AdminDashboard />} /><Route path="*" element={<Layout><Routes><Route path="/" element={<Home />} /><Route path="/about" element={<About />} /><Route path="/services" element={<Services />} /><Route path="/products" element={<Products />} /><Route path="/devices" element={<Products />} /><Route path="/products/:slug" element={<ProductDetails />} /><Route path="/trade-in" element={<FormPage type="trade" />} /><Route path="/partnership" element={<FormPage type="partner" />} /><Route path="/contact" element={<Contact />} /><Route path="/how-it-works" element={<HowItWorks />} /><Route path={SELL_MOBILE_ROUTE} element={<SellMobilePage />} /><Route path="*" element={<Home />} /></Routes></Layout>} /></Routes>; }
 
 function AdminProductEdit() { const { productId } = useParams(); return <AdminProductForm productId={productId} />; }
 

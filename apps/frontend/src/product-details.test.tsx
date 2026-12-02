@@ -73,4 +73,13 @@ describe("product details presentation", () => {
     expect(markup).not.toContain("MD-PHONE-01");
     expect(markup).not.toContain("% off");
   });
+
+  it("renders approved local catalogue images in the detail gallery", () => {
+    const markup = renderProductDetails({
+      ...product,
+      imageUrls: ["/categories/hero-phone.jpg"],
+    });
+    expect(markup).toContain('src="/categories/hero-phone.jpg"');
+    expect(markup).not.toContain("Image unavailable");
+  });
 });

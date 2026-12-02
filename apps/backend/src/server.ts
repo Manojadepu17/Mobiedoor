@@ -11,9 +11,13 @@ import { imageSize } from "image-size";
 import { z } from "zod";
 import { Prisma, ProductAvailability, UserRole } from "@prisma/client";
 import { prisma } from "./lib/prisma.js";
-import { cleanupExpiredSessions, createSession, createSessionInTransaction, destroySession, hashPassword, normalizeEmail, recordActivity, requireAuth, requireRoles, setSessionCookie, verifyPassword } from "./auth.js";
+import { cleanupExpiredSessions, createSessionInTransaction, destroySession, hashPassword, normalizeEmail, recordActivity, requireAuth, requireRoles, setSessionCookie, verifyPassword } from "./auth.js";
 import { config } from "./config.js";
 import { logger } from "./logger.js";
+import { sellMobileRouter } from "./sell-mobile/router.js";
+import { configureSellMobileSmsProvider } from "./sell-mobile/provider-adapters.js";
+import { Msg91SellMobileSmsProvider } from "./sell-mobile/msg91-sms-provider.js";
+import { HttpAiMarketValuationProvider, configureAiMarketValuationProvider } from "./sell-mobile/ai-market-valuation.js";
 
 const app = express();
 app.set("trust proxy", config.trustProxy);
@@ -24,6 +28,16 @@ app.use((_request, response, next) => {
   next();
 });
 const port = config.port;
+if (config.isProduction && config.msg91AuthKey && config.msg91OtpTemplateId) {
+  configureSellMobileSmsProvider(new Msg91SellMobileSmsProvider(config.msg91AuthKey, config.msg91OtpTemplateId));
+}
+if (config.sellMobileAiEndpoint && config.sellMobileAiApiKey && config.sellMobileAiModel) {
+  configureAiMarketValuationProvider(new HttpAiMarketValuationProvider(
+    config.sellMobileAiEndpoint,
+    config.sellMobileAiApiKey,
+    config.sellMobileAiModel,
+  ));
+}
 const MAX_PAGE_SIZE = 50;
 const MAX_DATABASE_PRICE_IN_PAISE = 2_147_483_647;
 const MAX_DATABASE_STOCK_QUANTITY = 2_147_483_647;
@@ -67,6 +81,17 @@ export function isTransientPrismaReadError(error: unknown) {
     return error.errorCode === "P1001" || error.errorCode === "P1002";
   }
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2024";
+}
+
+export function getDatabaseUnavailableCode(error: unknown) {
+  if (error instanceof Prisma.PrismaClientInitializationError) {
+    return "DATABASE_UNAVAILABLE";
+  }
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    if (error.code === "P2021" || error.code === "P2022") return "DATABASE_SCHEMA_UNAVAILABLE";
+    if (error.code === "P2024") return "DATABASE_UNAVAILABLE";
+  }
+  return undefined;
 }
 
 export async function retryPrismaRead<T>(operation: () => Promise<T>, attempts = 2): Promise<T> {
@@ -215,6 +240,49 @@ app.get("/health", async (_request, response, next) => {
   try { await retryPrismaRead(() => prisma.$queryRaw`SELECT 1`); response.json({ status: "ok", service: "mobiedoor-api", database: "ok" }); } catch (error) { next(error); }
 });
 
+app.get("/live", (_request, response) => {
+  response.json({ status: "ok", service: "mobiedoor-api" });
+});
+
+app.get("/ready", async (_request, response, next) => {
+  try {
+    await retryPrismaRead(() => prisma.$queryRaw`SELECT 1`);
+    const tables = await prisma.$queryRaw<Array<{ tableName: string }>>`
+      SELECT TABLE_NAME AS tableName
+      FROM information_schema.TABLES
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME IN (
+          'sell_mobile_brands',
+          'sell_mobile_models',
+          'sell_mobile_variants',
+          'sell_mobile_cities',
+          'sell_mobile_questionnaire_versions',
+          'sell_mobile_feature_state'
+        )
+    `;
+    if (tables.length !== 6) {
+      logger.error("Sell Mobile database schema is not ready", undefined, {
+        missingTableCount: 6 - tables.length,
+      });
+      response.status(503).json({
+        status: "not_ready",
+        service: "mobiedoor-api",
+        database: "ok",
+        sellMobile: "schema_unavailable",
+      });
+      return;
+    }
+    response.json({
+      status: "ok",
+      service: "mobiedoor-api",
+      database: "ok",
+      sellMobile: "schema_ready",
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.get("/products", async (request, response, next) => {
   try {
     response.setHeader("Cache-Control", "public, max-age=30, s-maxage=60, stale-while-revalidate=300");
@@ -238,10 +306,14 @@ app.get("/products", async (request, response, next) => {
 
 app.get("/products/:id", async (request, response, next) => {
   try {
-    response.setHeader("Cache-Control", "public, max-age=30, s-maxage=60, stale-while-revalidate=300");
     const productId = getParam(request, "id");
     const product = await retryPrismaRead(() => prisma.product.findFirst({ where: { isPublished: true, OR: [{ id: productId }, { slug: productId }] }, select: publicProductSelect }));
-    if (!product) { response.status(404).json({ error: { code: "NOT_FOUND", message: "Product not found." } }); return; }
+    if (!product) {
+      response.setHeader("Cache-Control", "private, no-store");
+      response.status(404).json({ error: { code: "NOT_FOUND", message: "Product not found." } });
+      return;
+    }
+    response.setHeader("Cache-Control", "public, max-age=30, s-maxage=60, stale-while-revalidate=300");
     response.json({ data: product });
   } catch (error) {
     if (isTransientPrismaReadError(error)) response.setHeader("Cache-Control", "private, no-store");
@@ -286,9 +358,45 @@ app.post("/auth/login", loginRequestLimiter, async (request, response, next) => 
       return;
     }
     if (!user.isActive) { response.status(403).json({ error: { code: "ACCOUNT_INACTIVE", message: "This account is inactive. Contact an administrator for assistance." } }); return; }
-    const authUser = { id: user.id, name: user.name, email: user.email, role: user.role };
-    await createSession(authUser, response);
-    response.json({ data: authUser });
+    const outcome = await prisma.$transaction(async transaction => {
+      const currentUsers = await transaction.$queryRaw<Array<{
+        id: string;
+        name: string;
+        email: string;
+        role: UserRole;
+        passwordHash: string;
+        isActive: boolean;
+      }>>`
+        SELECT id, name, email, role, password_hash AS passwordHash, is_active AS isActive
+        FROM users
+        WHERE id = ${user.id}
+        FOR UPDATE
+      `;
+      const currentUser = currentUsers[0];
+      if (!currentUser || currentUser.passwordHash !== user.passwordHash) return { status: "invalid" as const };
+      if (!currentUser.isActive) return { status: "inactive" as const };
+      const authUser = {
+        id: currentUser.id,
+        name: currentUser.name,
+        email: currentUser.email,
+        role: currentUser.role,
+      };
+      const token = await createSessionInTransaction(authUser, transaction);
+      return { status: "created" as const, authUser, token };
+    });
+    if (outcome.status === "invalid") {
+      loginFailureLimiter(request, response, error => {
+        if (error) { next(error); return; }
+        response.status(401).json({ error: { code: "INVALID_CREDENTIALS", message: "Email or password is incorrect." } });
+      });
+      return;
+    }
+    if (outcome.status === "inactive") {
+      response.status(403).json({ error: { code: "ACCOUNT_INACTIVE", message: "This account is inactive. Contact an administrator for assistance." } });
+      return;
+    }
+    setSessionCookie(response, outcome.token);
+    response.json({ data: outcome.authUser });
   } catch (error) { next(error); }
 });
 app.get("/auth/setup-status", async (_request, response, next) => {
@@ -733,11 +841,15 @@ app.patch("/admin/staff/:id", requireAuth, requireRoles(...adminRoles), adminMut
           throw new StaffManagementError(409, "LAST_ACTIVE_ADMIN", "At least one active Founder or Admin account must remain.");
         }
       }
-      return transaction.user.update({
+      const updatedUser = await transaction.user.update({
         where: { id: userId },
         data: { ...rest, ...(passwordHash ? { passwordHash } : {}) },
         select: staffSelect,
       });
+      if (passwordHash) {
+        await transaction.session.deleteMany({ where: { userId } });
+      }
+      return updatedUser;
     });
     await recordActivity(request.user!.id, "UPDATE", "STAFF", user.id, { fields: Object.keys(input).filter(field => field !== "password") });
     response.json({ data: user });
@@ -864,7 +976,22 @@ function secretsMatch(provided: string, expected: string) {
   return timingSafeEqual(providedHash, expectedHash);
 }
 
+function safeDatabaseErrorFields(error: unknown) {
+  const fields: { errorName?: string; prismaCode?: string } = {};
+  if (error instanceof Error && /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(error.name)) {
+    fields.errorName = error.name;
+  }
+  if (typeof error === "object" && error !== null) {
+    const candidate = "errorCode" in error ? error.errorCode : "code" in error ? error.code : undefined;
+    if (typeof candidate === "string" && /^P\d{4}$/.test(candidate)) fields.prismaCode = candidate;
+  }
+  return fields;
+}
+
+app.use("/sell-mobile", sellMobileRouter);
+
 app.use((error: unknown, request: express.Request, response: express.Response, _next: express.NextFunction) => {
+  const isAuthenticationRequest = request.path.startsWith("/auth/");
   if (error instanceof z.ZodError) { response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Please check the submitted details.", details: error.flatten().fieldErrors } }); return; }
   if (error instanceof multer.MulterError) {
     response.status(400).json({ error: { code: error.code === "LIMIT_FILE_SIZE" ? "IMAGE_TOO_LARGE" : "IMAGE_UPLOAD_INVALID", message: error.code === "LIMIT_FILE_SIZE" ? "Images must be 8MB or smaller." : "The image upload is invalid." } });
@@ -872,14 +999,47 @@ app.use((error: unknown, request: express.Request, response: express.Response, _
   }
   if (typeof error === "object" && error !== null && "statusCode" in error && (error as { statusCode?: number }).statusCode === 400) { response.status(400).json({ error: { code: "INVALID_JSON", message: "Request body must be valid JSON." } }); return; }
   if (isTransientPrismaReadError(error)) {
+    logger.error(
+      isAuthenticationRequest
+        ? "Authentication dependency temporarily unavailable"
+        : "Database dependency temporarily unavailable",
+      undefined,
+      safeDatabaseErrorFields(error),
+    );
     response.setHeader("Cache-Control", "private, no-store");
-    const message = request.path.startsWith("/auth/")
+    const message = isAuthenticationRequest
       ? "The authentication service is temporarily unavailable. Please try again shortly."
       : "The live catalogue service is temporarily unavailable. Please try again shortly.";
     response.status(503).json({ error: { code: "SERVICE_UNAVAILABLE", message } });
     return;
   }
-  logger.error("Unhandled request error", error);
+  const databaseUnavailableCode = getDatabaseUnavailableCode(error);
+  if (databaseUnavailableCode) {
+    const candidateCode = typeof error === "object" && error !== null
+      ? "errorCode" in error ? error.errorCode : "code" in error ? error.code : undefined
+      : undefined;
+    const errorCode = typeof candidateCode === "string" && /^P\d{4}$/.test(candidateCode)
+      ? candidateCode
+      : undefined;
+    logger.error("Database dependency unavailable", undefined, {
+      errorName: error instanceof Error ? error.name : undefined,
+      prismaCode: errorCode,
+    });
+    response.status(503).json({
+      error: {
+        code: databaseUnavailableCode,
+        message: databaseUnavailableCode === "DATABASE_SCHEMA_UNAVAILABLE"
+          ? "The required database schema is not ready. Apply the approved local migrations, then retry."
+          : "The database service is temporarily unavailable. Please try again shortly.",
+      },
+    });
+    return;
+  }
+  if (isAuthenticationRequest) {
+    logger.error("Authentication request failed", undefined, safeDatabaseErrorFields(error));
+  } else {
+    logger.error("Unhandled request error", error);
+  }
   response.status(500).json({ error: { code: "INTERNAL_ERROR", message: "Something went wrong while processing the request." } });
 });
 

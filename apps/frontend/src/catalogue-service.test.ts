@@ -172,7 +172,7 @@ describe("catalogue pagination and cache snapshots", () => {
     const products = Array.from({ length: 51 }, (_, index) => makeProduct(index));
     const requestedPages: number[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input));
+      const url = new URL(String(input), "http://localhost");
       const page = Number(url.searchParams.get("page") ?? "1");
       requestedPages.push(page);
       return page === 1
@@ -195,7 +195,7 @@ describe("catalogue pagination and cache snapshots", () => {
     const originalSnapshot = storage.get(catalogueCacheKey(cacheKey));
     const firstPageProducts = Array.from({ length: 50 }, (_, index) => makeProduct(index));
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-      const page = new URL(String(input)).searchParams.get("page");
+      const page = new URL(String(input), "http://localhost").searchParams.get("page");
       return page === "2"
         ? errorResponse(503)
         : pageResponse(firstPageProducts, 1, 51);
@@ -218,7 +218,7 @@ describe("catalogue pagination and cache snapshots", () => {
     const firstPageProducts = Array.from({ length: 50 }, (_, index) => makeProduct(index));
     const secondPageProduct = duplicate(firstPageProducts[0]);
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-      const page = new URL(String(input)).searchParams.get("page");
+      const page = new URL(String(input), "http://localhost").searchParams.get("page");
       return page === "2"
         ? pageResponse([secondPageProduct], 2, 51)
         : pageResponse(firstPageProducts, 1, 51);
@@ -237,7 +237,7 @@ describe("catalogue pagination and cache snapshots", () => {
     const originalSnapshot = storage.get(catalogueCacheKey(cacheKey));
     const firstPageProducts = Array.from({ length: 50 }, (_, index) => makeProduct(index));
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-      const page = new URL(String(input)).searchParams.get("page");
+      const page = new URL(String(input), "http://localhost").searchParams.get("page");
       return page === "2"
         ? pageResponse([makeProduct(51), makeProduct(52)], 2, 52)
         : pageResponse(firstPageProducts, 1, 51);

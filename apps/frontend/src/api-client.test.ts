@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apiRequest } from "./api-client";
+import { apiRequest, getApiRequestUrl } from "./api-client";
 
 function apiResponse(data: unknown) {
   return new Response(JSON.stringify({ data }), {
@@ -14,6 +14,11 @@ afterEach(() => {
 });
 
 describe("deduplicated GET requests", () => {
+  it("uses the same-origin API prefix without duplicating it", () => {
+    expect(getApiRequestUrl("/sell-mobile/state")).toBe("/api/sell-mobile/state");
+    expect(getApiRequestUrl("/api/sell-mobile/state")).toBe("/api/sell-mobile/state");
+  });
+
   it("shares one in-flight request and clones its response for each caller", async () => {
     let resolveFetch!: (response: Response) => void;
     const fetchMock = vi.fn(() => new Promise<Response>(resolve => { resolveFetch = resolve; }));

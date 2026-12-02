@@ -35,7 +35,7 @@ const configuredApiUrl = import.meta.env.VITE_API_URL?.trim();
 if (import.meta.env.PROD && configuredApiUrl !== "/api") {
   throw new Error('VITE_API_URL must be exactly "/api" in production.');
 }
-const API_URL = (configuredApiUrl ?? "http://localhost:4000").replace(/\/+$/, "");
+const API_URL = (configuredApiUrl ?? "/api").replace(/\/+$/, "");
 
 type SharedGetRequest = {
   controller: AbortController;
@@ -55,8 +55,38 @@ function apiRequestUrl(path: string) {
   return `${API_URL}${requestPath}`;
 }
 
+export function getApiRequestUrl(path: string) {
+  return apiRequestUrl(path);
+}
+
 function getAbortReason(signal: AbortSignal) {
   return signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+}
+
+function awaitWithAbortSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(getAbortReason(signal));
+      return;
+    }
+
+    const cleanup = () => signal.removeEventListener("abort", onAbort);
+    const onAbort = () => {
+      cleanup();
+      reject(getAbortReason(signal));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      value => {
+        cleanup();
+        resolve(value);
+      },
+      error => {
+        cleanup();
+        reject(error);
+      },
+    );
+  });
 }
 
 function fetchWithAbortSignal(requestUrl: string, options: RequestInit, signal: AbortSignal) {
@@ -175,7 +205,8 @@ export async function apiRequest<T>(path: string, options?: RequestInit): Promis
   const method = (options?.method ?? "GET").toUpperCase();
   const normalizedPath = `/${path.replace(/^\/+/, "")}`;
   const isAuthSubmission = method === "POST" && (normalizedPath === "/auth/login" || normalizedPath === "/auth/register");
-  const timeoutController = isAuthSubmission ? new AbortController() : undefined;
+  const isAuthSessionCheck = method === "GET" && normalizedPath === "/auth/me";
+  const timeoutController = isAuthSubmission || isAuthSessionCheck ? new AbortController() : undefined;
   const forwardCallerAbort = () => timeoutController?.abort(options?.signal?.reason);
   if (timeoutController && options?.signal?.aborted) forwardCallerAbort();
   else if (timeoutController && options?.signal) options.signal.addEventListener("abort", forwardCallerAbort, { once: true });
@@ -190,12 +221,15 @@ export async function apiRequest<T>(path: string, options?: RequestInit): Promis
       ...(timeoutController ? { signal: timeoutController.signal } : {}),
     };
     response = method === "GET"
-      ? await requestSharedGet(requestKey, requestUrl, requestOptions, options?.signal)
+      ? await requestSharedGet(requestKey, requestUrl, requestOptions, requestOptions.signal)
       : await fetch(requestUrl, requestOptions);
     if (response.status === 204) return { data: null as T };
     let body: ApiEnvelope<T> & { error?: { message?: string } };
     try {
-      body = await response.json() as ApiEnvelope<T> & { error?: { message?: string } };
+      const bodyPromise = response.json() as Promise<ApiEnvelope<T> & { error?: { message?: string } }>;
+      body = isAuthSessionCheck && timeoutController
+        ? await awaitWithAbortSignal(bodyPromise, timeoutController.signal)
+        : await bodyPromise;
     } catch (error) {
       if (options?.signal?.aborted) throw error;
       if (!response.ok) throw new ApiError(`The API request failed with HTTP ${response.status}.`, response.status);

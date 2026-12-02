@@ -23,6 +23,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .main-nav a:hover, .main-nav a.active { color: #12372a; }
 .main-nav .nav-cta { display: flex; align-items: center; gap: 7px; color: #12372a; font-weight: 700; }
 .main-nav .nav-auth, .main-nav .nav-account { color: #12372a; font-weight: 700; }
+.nav-auth-unavailable { display: flex; align-items: center; gap: 8px; }
 .main-nav .nav-logout { border: 0; background: none; color: #58625d; font-size: 14px; padding: 0; }
 .main-nav .nav-logout:hover { color: #12372a; }
 .menu-toggle { display: none; border: 0; background: none; color: #12372a; }
@@ -3008,4 +3009,64 @@ h1, h2, h3 { color: var(--brand-navy); }
   .admin-topbar h1 { font-size: clamp(33px, 6.5vw, 36px); }
   .admin-stat strong { font-size: 28px; }
   .admin-sidebar .brand-image { height: 58px; }
+}
+
+.mobile-floating-nav { display: none; }
+
+.hero-carousel .hero-sell-mobile-button {
+  min-height: 44px;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  border-radius: 999px;
+  background: #ffffff;
+  color: #10254a;
+  box-shadow: 0 10px 28px rgba(3, 18, 48, 0.24);
+  transition: transform 180ms ease, box-shadow 180ms ease, background 180ms ease;
+}
+.hero-carousel .hero-sell-mobile-button:hover {
+  background: #edf4ff;
+  box-shadow: 0 14px 34px rgba(3, 18, 48, 0.32);
+  transform: translateY(-2px);
+}
+.hero-carousel .hero-sell-mobile-button:active { transform: translateY(0) scale(.98); }
+
+@media (max-width: 1024px) {
+  body { padding-bottom: calc(82px + env(safe-area-inset-bottom, 0px)); }
+  .back-to-top { bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+  .mobile-floating-nav {
+    position: fixed;
+    right: 12px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    left: 12px;
+    z-index: 1000;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    min-height: 64px;
+    align-items: center;
+    margin: 0 auto;
+    max-width: 620px;
+    padding: 7px 8px;
+    border: 1px solid #dfe6f0;
+    border-radius: 22px;
+    background: rgba(255, 255, 255, 0.96);
+    box-shadow: 0 12px 36px rgba(18, 37, 74, 0.18);
+    backdrop-filter: blur(14px);
+  }
+  .mobile-floating-nav a {
+    display: grid;
+    min-width: 44px;
+    min-height: 48px;
+    place-items: center;
+    align-content: center;
+    gap: 3px;
+    border-radius: 16px;
+    color: #667085;
+    text-decoration: none;
+    transition: color 160ms ease, background 160ms ease, transform 160ms ease;
+  }
+  .mobile-floating-nav a span { font-size: 10px; font-weight: 700; }
+  .mobile-floating-nav a.active {
+    background: #edf4ff;
+    color: #0c55c7;
+  }
+  .mobile-floating-nav a:active { transform: scale(.96); }
 }

@@ -23,7 +23,7 @@ export function resolveAuthQueryState<T>(query: AuthQuerySnapshot<T>): AuthQuery
     return { status: "authenticated", user: query.data, verificationFailed: query.isError };
   }
   if (query.isError) return { status: "unavailable" };
-  return { status: "unavailable" };
+  return { status: "loading" };
 }
 
 export function authenticationErrorMessage(error: unknown, flow: "login" | "registration") {

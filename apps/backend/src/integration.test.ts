@@ -2,34 +2,21 @@ import "dotenv/config";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cleanupIntegrationTestFixtures, trackIntegrationFixtureDependents, type IntegrationFixtureIds } from "./integration-fixture-cleanup.js";
+import { validateTestDatabaseUrl } from "./integration-test-database.js";
 
-const testDatabaseUrl = process.env.TEST_DATABASE_URL;
-
-function isSafeTestUrl(value: string) {
-  try {
-    const parsed = new URL(value);
-    const databaseName = parsed.pathname.replace(/^\/+/, "").toLowerCase();
-    return parsed.protocol === "mysql:" &&
-      databaseName.length > 0 &&
-      databaseName !== "mobiedoor" &&
-      !/(prod|production|live|staging)/i.test(databaseName);
-  } catch {
-    return false;
-  }
-}
+const configuredTestDatabaseUrl = process.env.TEST_DATABASE_URL;
+const testDatabaseUrl = configuredTestDatabaseUrl?.trim()
+  ? validateTestDatabaseUrl(configuredTestDatabaseUrl)
+  : undefined;
 
 if (!testDatabaseUrl) {
-  describe("authenticated database integration", () => {
-    it.skip("requires TEST_DATABASE_URL; no database operation was attempted", () => undefined);
-  });
-} else if (!isSafeTestUrl(testDatabaseUrl)) {
-  throw new Error("TEST_DATABASE_URL must be a MySQL URL for a separate non-production database.");
+  throw new Error("TEST_DATABASE_URL is required for database integration tests.");
 } else {
   process.env.DATABASE_URL = testDatabaseUrl;
   process.env.NODE_ENV = "test";
 
   const { app } = await import("./server.js");
-  const { hashPassword } = await import("./auth.js");
+  const { hashPassword, verifyPassword } = await import("./auth.js");
   const { prisma } = await import("./lib/prisma.js");
   app.set("trust proxy", 1);
   const fixturePrefix = `integration-${Date.now()}`;
@@ -95,6 +82,35 @@ if (!testDatabaseUrl) {
     return response.body.data.id as string;
   }
 
+  async function createPasswordTestUser(suffix: string, role: "ADMIN" | "STAFF") {
+    const user = await prisma.user.create({
+      data: {
+        name: `${fixturePrefix} ${suffix}`,
+        email: `${fixturePrefix}-${suffix}@example.test`,
+        passwordHash: await hashPassword(password),
+        role,
+      },
+      select: { id: true, email: true },
+    });
+    fixtureIds.userIds.push(user.id);
+    return user;
+  }
+
+  async function cleanupPasswordTestUser(userId: string) {
+    const userFixtureIds: IntegrationFixtureIds = {
+      productIds: [],
+      userIds: [userId],
+      enquiryIds: [],
+      sessionIds: [],
+      activityLogIds: [],
+      inventoryAdjustmentIds: [],
+    };
+    const dependents = await trackIntegrationFixtureDependents(prisma, userFixtureIds);
+    await cleanupIntegrationTestFixtures(prisma, { ...userFixtureIds, ...dependents });
+    const trackedIndex = fixtureIds.userIds.indexOf(userId);
+    if (trackedIndex !== -1) fixtureIds.userIds.splice(trackedIndex, 1);
+  }
+
   beforeAll(async () => {
     const existingPrivilegedUsers = await prisma.user.count({ where: { role: { in: ["FOUNDER", "ADMIN"] } } });
     if (existingPrivilegedUsers > 0) {
@@ -152,6 +168,137 @@ if (!testDatabaseUrl) {
       expect((await firstDevice.post("/auth/logout")).status).toBe(204);
       expect((await firstDevice.get("/auth/me")).status).toBe(401);
       expect((await secondDevice.get("/auth/me")).status).toBe(200);
+    });
+
+    it("atomically changes an isolated staff fixture password without affecting the shared staff fixture", async () => {
+      const targetStaff = await createPasswordTestUser("password-revocation-staff", "STAFF");
+      const administrator = await login(users.admin.email);
+      const otherAdministratorSession = await login(users.admin.email);
+      const targetFirstSession = await login(targetStaff.email);
+      const targetSecondSession = await login(targetStaff.email);
+      const otherUserSession = await login(users.customer.email);
+      const previousHash = (await prisma.user.findUniqueOrThrow({
+        where: { id: targetStaff.id },
+        select: { passwordHash: true },
+      })).passwordHash;
+      const sharedStaffHash = (await prisma.user.findUniqueOrThrow({
+        where: { id: users.staff.id },
+        select: { passwordHash: true },
+      })).passwordHash;
+      const firstReplacement = "replacement-password-one-2026!";
+      const secondReplacement = "replacement-password-two-2026!";
+
+      const responses = await Promise.all([
+        administrator.patch(`/admin/staff/${targetStaff.id}`).send({ password: firstReplacement }),
+        administrator.patch(`/admin/staff/${targetStaff.id}`).send({ password: secondReplacement }),
+      ]);
+
+      expect(responses.map(response => response.status)).toEqual([200, 200]);
+      expect(responses.every(response => !("passwordHash" in response.body.data))).toBe(true);
+      expect(responses.every(response => !JSON.stringify(response.body).includes("replacement-password"))).toBe(true);
+      expect((await targetFirstSession.get("/auth/me")).status).toBe(401);
+      expect((await targetSecondSession.get("/auth/me")).status).toBe(401);
+      expect((await administrator.get("/auth/me")).status).toBe(200);
+      expect((await otherAdministratorSession.get("/auth/me")).status).toBe(200);
+      expect((await otherUserSession.get("/auth/me")).status).toBe(200);
+      expect(await prisma.session.count({ where: { userId: targetStaff.id } })).toBe(0);
+
+      const updatedHash = (await prisma.user.findUniqueOrThrow({
+        where: { id: targetStaff.id },
+        select: { passwordHash: true },
+      })).passwordHash;
+      expect(updatedHash).not.toBe(previousHash);
+      expect(
+        await verifyPassword(firstReplacement, updatedHash) ||
+        await verifyPassword(secondReplacement, updatedHash),
+      ).toBe(true);
+
+      const firstLogin = await request(app).post("/auth/login").send({
+        email: targetStaff.email,
+        password: firstReplacement,
+      });
+      const secondLogin = await request(app).post("/auth/login").send({
+        email: targetStaff.email,
+        password: secondReplacement,
+      });
+      expect([firstLogin.status, secondLogin.status].sort()).toEqual([200, 401]);
+      expect((await prisma.user.findUniqueOrThrow({
+        where: { id: users.staff.id },
+        select: { passwordHash: true },
+      })).passwordHash).toBe(sharedStaffHash);
+      const sharedStaffSession = await login(users.staff.email);
+      expect((await sharedStaffSession.get("/auth/me")).status).toBe(200);
+    }, 10_000);
+
+    it("revokes the administrator's own sessions when they change their own password", async () => {
+      const selfAdministrator = await createPasswordTestUser("self-password-change-admin", "ADMIN");
+      try {
+        const sharedAdminHash = (await prisma.user.findUniqueOrThrow({
+          where: { id: users.lastAdmin.id },
+          select: { passwordHash: true },
+        })).passwordHash;
+        const administrator = await login(selfAdministrator.email);
+        const otherDevice = await login(selfAdministrator.email);
+        const replacementPassword = "self-password-change-2026!";
+
+        const changed = await administrator.patch(`/admin/staff/${selfAdministrator.id}`)
+          .send({ password: replacementPassword });
+        expect(changed.status).toBe(200);
+        expect((await administrator.get("/auth/me")).status).toBe(401);
+        expect((await otherDevice.get("/auth/me")).status).toBe(401);
+
+        const replacementDevice = request.agent(app);
+        const replacementLogin = await replacementDevice.post("/auth/login").send({
+          email: selfAdministrator.email,
+          password: replacementPassword,
+        });
+        expect(replacementLogin.status).toBe(200);
+
+        const restored = await replacementDevice.patch(`/admin/staff/${selfAdministrator.id}`).send({ password });
+        expect(restored.status).toBe(200);
+        expect((await replacementDevice.get("/auth/me")).status).toBe(401);
+        const restoredUser = await prisma.user.findUniqueOrThrow({
+          where: { id: selfAdministrator.id },
+          select: { passwordHash: true },
+        });
+        expect(await verifyPassword(password, restoredUser.passwordHash)).toBe(true);
+        expect((await prisma.user.findUniqueOrThrow({
+          where: { id: users.lastAdmin.id },
+          select: { passwordHash: true },
+        })).passwordHash).toBe(sharedAdminHash);
+        const sharedAdminSession = await login(users.lastAdmin.email);
+        expect((await sharedAdminSession.get("/auth/me")).status).toBe(200);
+      } finally {
+        await cleanupPasswordTestUser(selfAdministrator.id);
+      }
+    }, 10_000);
+
+    it("rolls back the password and session changes together when the transaction fails", async () => {
+      const targetStaff = await createPasswordTestUser("password-rollback-staff", "STAFF");
+      const targetSession = await login(targetStaff.email);
+      const before = await prisma.user.findUniqueOrThrow({
+        where: { id: targetStaff.id },
+        select: { passwordHash: true },
+      });
+      const sessionCountBefore = await prisma.session.count({ where: { userId: targetStaff.id } });
+      const replacementHash = await hashPassword("rollback-password-2026!");
+
+      await expect(prisma.$transaction(async transaction => {
+        await transaction.user.update({
+          where: { id: targetStaff.id },
+          data: { passwordHash: replacementHash },
+        });
+        await transaction.session.deleteMany({ where: { userId: targetStaff.id } });
+        throw new Error("Force the test transaction to roll back.");
+      })).rejects.toThrow("Force the test transaction to roll back.");
+
+      const after = await prisma.user.findUniqueOrThrow({
+        where: { id: targetStaff.id },
+        select: { passwordHash: true },
+      });
+      expect(after.passwordHash).toBe(before.passwordHash);
+      expect(await prisma.session.count({ where: { userId: targetStaff.id } })).toBe(sessionCountBefore);
+      expect((await targetSession.get("/auth/me")).status).toBe(200);
     });
 
     it("removes an expired persisted session when the user refreshes", async () => {
@@ -294,13 +441,12 @@ if (!testDatabaseUrl) {
       const recordedBalances = adjustments.map(item => item.stockQuantityAfter).filter((value): value is number => value !== null);
       expect(recordedBalances).toHaveLength(2);
       expect([[4, 7], [5, 7]]).toContainEqual(recordedBalances.sort((a, b) => a - b));
-      const recordedTransitions = adjustments
-        .map(({ quantity, stockQuantityAfter }) => [quantity, stockQuantityAfter] as const)
-        .sort(([quantityA], [quantityB]) => quantityA - quantityB);
-      expect([
-        [[2, 4], [3, 7]],
-        [[2, 5], [3, 7]],
-      ]).toContainEqual(recordedTransitions);
+      const byQuantity = new Map(adjustments.map(item => [item.quantity, item.stockQuantityAfter]));
+      expect(byQuantity.has(2)).toBe(true);
+      expect(byQuantity.has(3)).toBe(true);
+      expect([4, 7]).toContain(byQuantity.get(2));
+      expect([5, 7]).toContain(byQuantity.get(3));
+      expect(Math.max(...recordedBalances)).toBe(product.stockQuantity);
       expect(adjustments.reduce((total, item) => total + item.quantity, 2)).toBe(product.stockQuantity);
     });
 
@@ -443,6 +589,7 @@ if (!testDatabaseUrl) {
       const agent = await login(users.staff.email);
       expect((await agent.post("/admin/products").send({})).status).toBe(403);
       expect((await agent.post("/admin/staff").send({})).status).toBe(403);
+      expect((await agent.patch(`/admin/staff/${users.admin.id}`).send({ password: "unauthorized-password-2026!" })).status).toBe(403);
       expect((await agent.post("/admin/categories").send({ name: `${fixturePrefix} Category` })).status).toBe(403);
       expect((await agent.put("/admin/settings/integration-test").send({ value: "not allowed" })).status).toBe(403);
       expect((await agent.patch(`/admin/products/${productIds[0]}/publish`).send({ isPublished: true })).status).toBe(403);

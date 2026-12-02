@@ -115,5 +115,10 @@ function readCookie(request: Request, name: string) {
   const header = request.headers.cookie;
   if (!header) return undefined;
   const match = header.split(";").map(value => value.trim()).find(value => value.startsWith(`${name}=`));
-  return match ? decodeURIComponent(match.slice(name.length + 1)) : undefined;
+  if (!match) return undefined;
+  try {
+    return decodeURIComponent(match.slice(name.length + 1));
+  } catch {
+    return undefined;
+  }
 }

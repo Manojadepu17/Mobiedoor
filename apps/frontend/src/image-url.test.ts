@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { isValidProductImageUrl, optimizedProductImageUrl, PRODUCT_IMAGE_FALLBACK } from "./image-url";
+import {
+  isValidCatalogueImageUrl,
+  isValidProductImageUrl,
+  optimizedProductImageUrl,
+  PRODUCT_IMAGE_FALLBACK,
+} from "./image-url";
 
 describe("product image URLs", () => {
   it("accepts only HTTPS Cloudinary image URLs", () => {
@@ -16,5 +21,11 @@ describe("product image URLs", () => {
   it("uses the existing local fallback for invalid URLs", () => {
     expect(optimizedProductImageUrl("https://example.com/phone.jpg")).toBeUndefined();
     expect(PRODUCT_IMAGE_FALLBACK).toBe("/categories/mobiles-photo.jpg");
+  });
+
+  it("uses only approved local catalogue images directly", () => {
+    expect(isValidCatalogueImageUrl("/categories/hero-phone.jpg")).toBe(true);
+    expect(optimizedProductImageUrl("/categories/hero-phone.jpg")).toBe("/categories/hero-phone.jpg");
+    expect(optimizedProductImageUrl("/unapproved/image.jpg")).toBeUndefined();
   });
 });

@@ -5,29 +5,16 @@ import {
   trackIntegrationFixtureDependents,
   type IntegrationFixtureIds,
 } from "./integration-fixture-cleanup.js";
+import { validateTestDatabaseUrl } from "./integration-test-database.js";
 
-const testDatabaseUrl = process.env.TEST_DATABASE_URL;
+const configuredTestDatabaseUrl = process.env.TEST_DATABASE_URL;
+const testDatabaseUrl = configuredTestDatabaseUrl?.trim()
+  ? validateTestDatabaseUrl(configuredTestDatabaseUrl)
+  : undefined;
 const setupSecret = "integration-only-setup-secret-2026";
 
-function isSafeTestUrl(value: string) {
-  try {
-    const parsed = new URL(value);
-    const databaseName = parsed.pathname.replace(/^\/+/, "").toLowerCase();
-    return parsed.protocol === "mysql:" &&
-      databaseName.length > 0 &&
-      databaseName !== "mobiedoor" &&
-      !/(prod|production|live|staging)/i.test(databaseName);
-  } catch {
-    return false;
-  }
-}
-
 if (!testDatabaseUrl) {
-  describe("initial setup integration", () => {
-    it.skip("requires TEST_DATABASE_URL; no database operation was attempted", () => undefined);
-  });
-} else if (!isSafeTestUrl(testDatabaseUrl)) {
-  throw new Error("TEST_DATABASE_URL must be a MySQL URL for a separate non-production database.");
+  throw new Error("TEST_DATABASE_URL is required for database integration tests.");
 } else {
   process.env.DATABASE_URL = testDatabaseUrl;
   process.env.NODE_ENV = "test";

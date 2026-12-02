@@ -10,6 +10,14 @@ export default defineConfig(({ command, mode }) => {
     plugins: [react()],
     server: {
       port: 5173,
+      strictPort: true,
+      proxy: {
+        "/api": {
+          target: env.API_PROXY_TARGET?.trim() || "http://localhost:4000",
+          changeOrigin: true,
+          rewrite: path => path.replace(/^\/api(?=\/|$)/, ""),
+        },
+      },
     },
   };
 });

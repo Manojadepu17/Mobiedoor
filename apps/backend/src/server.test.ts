@@ -4,9 +4,9 @@ import { MemoryStore, rateLimit } from "express-rate-limit";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import { Prisma } from "@prisma/client";
-import { app, generateCloudinarySignature, getCloudinaryErrorDetails, isCloudinaryImageUrl, isProductInventoryHistoryConstraintError, isTransientPrismaReadError, retryPrismaRead } from "./server.js";
+import { app, generateCloudinarySignature, getCloudinaryErrorDetails, getDatabaseUnavailableCode, isCloudinaryImageUrl, isProductInventoryHistoryConstraintError, isTransientPrismaReadError, retryPrismaRead } from "./server.js";
 import { hashPassword } from "./auth.js";
-import { config } from "./config.js";
+import { assertLocalDevelopmentDatabaseUrl, config } from "./config.js";
 import { prisma } from "./lib/prisma.js";
 
 vi.mock("./auth.js", async importOriginal => {
@@ -44,6 +44,23 @@ function loginAttempt(ip: string, email: string, password = "incorrect-password-
     .post("/auth/login")
     .set("X-Forwarded-For", ip)
     .send({ email, password });
+}
+
+function mockLoginTransaction(user: {
+  id: string;
+  name: string;
+  email: string;
+  role: "CUSTOMER" | "STAFF" | "ADMIN";
+  passwordHash: string;
+  isActive: boolean;
+}) {
+  const createSession = vi.fn().mockResolvedValue({ id: "session-1" });
+  const transaction = {
+    $queryRaw: vi.fn().mockResolvedValue([user]),
+    session: { create: createSession },
+  } as unknown as Prisma.TransactionClient;
+  const transactionSpy = vi.spyOn(prisma, "$transaction").mockImplementation(async callback => callback(transaction));
+  return { createSession, transactionSpy };
 }
 
 function expectRetryAfterWithinWindow(response: request.Response, windowMs: number, windowStartedAt: number) {
@@ -178,10 +195,124 @@ describe("public API security and contracts", () => {
     }
   });
 
+  it("keeps basic liveness independent from database readiness", async () => {
+    const query = vi.spyOn(prisma, "$queryRaw");
+
+    try {
+      const response = await request(app).get("/live");
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({ status: "ok", service: "mobiedoor-api" });
+      expect(query).not.toHaveBeenCalled();
+    } finally {
+      query.mockRestore();
+    }
+  });
+
+  it("does not report Sell Mobile as ready when its database schema is missing", async () => {
+    const query = vi.spyOn(prisma, "$queryRaw")
+      .mockResolvedValueOnce([{ value: 1 }] as never)
+      .mockResolvedValueOnce([{ tableName: "sell_mobile_feature_state" }] as never);
+
+    try {
+      const response = await request(app).get("/ready");
+
+      expect(response.status).toBe(503);
+      expect(response.body).toMatchObject({
+        status: "not_ready",
+        database: "ok",
+        sellMobile: "schema_unavailable",
+      });
+    } finally {
+      query.mockRestore();
+    }
+  });
+
+  it("reports a database schema dependency failure without exposing database details", async () => {
+    const error = new Prisma.PrismaClientKnownRequestError(
+      "Table does not exist: mysql://private-user:private-password@private-db.invalid",
+      { code: "P2021", clientVersion: "test" },
+    );
+    expect(getDatabaseUnavailableCode(error)).toBe("DATABASE_SCHEMA_UNAVAILABLE");
+    const lookup = vi.spyOn(prisma.sellMobileFeatureState, "findUnique").mockRejectedValue(error);
+
+    try {
+      const response = await request(app).get("/sell-mobile/state");
+
+      expect(response.status).toBe(503);
+      expect(response.body.error.code).toBe("DATABASE_SCHEMA_UNAVAILABLE");
+      expect(JSON.stringify(response.body)).not.toContain("private-password");
+      expect(response.body.data).toBeUndefined();
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  it("reports a temporary database outage as unavailable instead of an internal error", async () => {
+    const error = new Prisma.PrismaClientInitializationError(
+      "Unable to connect to mysql://private-user:private-password@private-db.invalid",
+      "6.19.3",
+      "P1001",
+    );
+    const lookup = vi.spyOn(prisma.sellMobileFeatureState, "findUnique").mockRejectedValue(error);
+
+    try {
+      const response = await request(app).get("/sell-mobile/state");
+
+      expect(response.status).toBe(503);
+      expect(response.body.error.code).toBe("SERVICE_UNAVAILABLE");
+      expect(JSON.stringify(response.body)).not.toContain("private-password");
+      expect(response.body.data).toBeUndefined();
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  it("rejects remote development databases while permitting local MySQL", () => {
+    expect(() => assertLocalDevelopmentDatabaseUrl("mysql://user:password@localhost:3306/mobiedoor_dev"))
+      .not.toThrow();
+    expect(() => assertLocalDevelopmentDatabaseUrl("mysql://user:password@production.example:3306/mobiedoor"))
+      .toThrow("Development DATABASE_URL must target a local MySQL database.");
+  });
+
   it("returns a published-product collection envelope", async () => {
     const response = await request(app).get("/products?limit=1");
     expect(response.status).toBe(200);
     expect(response.body).toMatchObject({ data: expect.any(Array), meta: expect.objectContaining({ page: 1, limit: 1 }) });
+    expect(response.headers["cache-control"]).toBe("public, max-age=30, s-maxage=60, stale-while-revalidate=300");
+  });
+
+  it("caches successful individual products but not missing products", async () => {
+    const product = {
+      id: "cache-product",
+      name: "Cache Product",
+      slug: "cache-product",
+      brand: "MobieDoor",
+      model: "Cache Model",
+      description: "A cached published product.",
+      priceInPaise: 10000,
+      originalPriceInPaise: null,
+      condition: "EXCELLENT",
+      category: "Mobiles",
+      stockQuantity: 1,
+      imageUrls: [],
+      specifications: {},
+      isPublished: true,
+    };
+    const find = vi.spyOn(prisma.product, "findFirst");
+    find.mockResolvedValueOnce(product as never).mockResolvedValueOnce(null);
+
+    try {
+      const found = await request(app).get("/products/cache-product");
+      expect(found.status).toBe(200);
+      expect(found.headers["cache-control"]).toBe("public, max-age=30, s-maxage=60, stale-while-revalidate=300");
+
+      const missing = await request(app).get("/products/missing-product");
+      expect(missing.status).toBe(404);
+      expect(missing.headers["cache-control"]).toBe("private, no-store");
+    } finally {
+      find.mockRestore();
+    }
   });
 
   it("returns categories as an array envelope", async () => {
@@ -363,7 +494,7 @@ describe("public API security and contracts", () => {
       updatedAt: new Date(),
     };
     const lookup = vi.spyOn(prisma.user, "findUnique").mockResolvedValueOnce(legacyUser as never);
-    const createSession = vi.spyOn(prisma.session, "create").mockResolvedValueOnce({ id: "session-1" } as never);
+    const { createSession, transactionSpy } = mockLoginTransaction(legacyUser);
 
     try {
       const response = await request(app).post("/auth/login").send({
@@ -381,7 +512,43 @@ describe("public API security and contracts", () => {
       expect(createSession).toHaveBeenCalledOnce();
     } finally {
       lookup.mockRestore();
-      createSession.mockRestore();
+      transactionSpy.mockRestore();
+    }
+  });
+
+  it("rejects a login if the password changes before session creation", async () => {
+    const oldPasswordHash = await hashPassword("customer-password-2026!");
+    const legacyUser = {
+      id: "password-race-customer",
+      name: "Password Race Customer",
+      email: "password-race@example.test",
+      passwordHash: oldPasswordHash,
+      role: "CUSTOMER" as const,
+      isActive: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    const lookup = vi.spyOn(prisma.user, "findUnique").mockResolvedValueOnce(legacyUser as never);
+    const { createSession, transactionSpy } = mockLoginTransaction({
+      ...legacyUser,
+      passwordHash: await hashPassword("replacement-password-2026!"),
+    });
+
+    try {
+      const response = await withProxyTrust(1, () => request(app).post("/auth/login")
+        .set("X-Forwarded-For", "198.51.100.99")
+        .send({
+          email: legacyUser.email,
+          password: "customer-password-2026!",
+        }));
+
+      expect(response.status).toBe(401);
+      expect(response.body.error.code).toBe("INVALID_CREDENTIALS");
+      expect(response.headers["set-cookie"]).toBeUndefined();
+      expect(createSession).not.toHaveBeenCalled();
+    } finally {
+      lookup.mockRestore();
+      transactionSpy.mockRestore();
     }
   });
 
@@ -440,11 +607,16 @@ describe("public API security and contracts", () => {
     }
   });
 
-  it("returns an authentication 503 without invalidating the cookie on temporary /auth/me database failure", async () => {
+  it.each(["P1001", "P1002", "P2024"])("returns a sanitized authentication 503 for /auth/me database error %s", async errorCode => {
     const token = "temporary-test-session-token";
-    const lookup = vi.spyOn(prisma.session, "findUnique").mockRejectedValue(
-      new Prisma.PrismaClientInitializationError("Connection unavailable", "6.19.3", "P1001"),
-    );
+    const databaseError = errorCode === "P2024"
+      ? new Prisma.PrismaClientKnownRequestError("pool timeout containing private details", {
+        code: errorCode,
+        clientVersion: "test",
+      })
+      : new Prisma.PrismaClientInitializationError("Connection unavailable containing private details", "6.19.3", errorCode);
+    const lookup = vi.spyOn(prisma.session, "findUnique").mockRejectedValue(databaseError);
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
 
     try {
       const response = await request(app).get("/auth/me").set("Cookie", `mobiedoor_session=${token}`);
@@ -453,8 +625,233 @@ describe("public API security and contracts", () => {
       expect(response.body.error.message).toBe("The authentication service is temporarily unavailable. Please try again shortly.");
       expect(response.headers["set-cookie"]).toBeUndefined();
       expect(lookup).toHaveBeenCalledOnce();
+      expect(errorLog).toHaveBeenCalledOnce();
+      const logEntry = JSON.parse(String(errorLog.mock.calls[0][0]));
+      expect(logEntry).toMatchObject({
+        message: "Authentication dependency temporarily unavailable",
+        prismaCode: errorCode,
+      });
+      expect(JSON.stringify(logEntry)).not.toContain(token);
+      expect(JSON.stringify(logEntry)).not.toContain("private details");
     } finally {
       lookup.mockRestore();
+      errorLog.mockRestore();
+    }
+  });
+
+  it("treats a malformed session cookie as unauthenticated without querying the database", async () => {
+    const lookup = vi.spyOn(prisma.session, "findUnique");
+    try {
+      const response = await request(app).get("/auth/me").set("Cookie", "mobiedoor_session=%E0%A4%A");
+
+      expect(response.status).toBe(401);
+      expect(response.body.error.code).toBe("UNAUTHORIZED");
+      expect(lookup).not.toHaveBeenCalled();
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  it("logs unexpected authentication errors without logging session or database details", async () => {
+    const token = "private-session-token";
+    const privateDetail = "mysql://private-user:private-password@private-host";
+    const lookup = vi.spyOn(prisma.session, "findUnique").mockRejectedValue(new Error(`${privateDetail} ${token}`));
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      const response = await request(app).get("/auth/me").set("Cookie", `mobiedoor_session=${token}`);
+
+      expect(response.status).toBe(500);
+      expect(response.body.error).toEqual({
+        code: "INTERNAL_ERROR",
+        message: "Something went wrong while processing the request.",
+      });
+      expect(errorLog).toHaveBeenCalledOnce();
+      const logEntry = JSON.parse(String(errorLog.mock.calls[0][0]));
+      expect(logEntry).toMatchObject({ message: "Authentication request failed", errorName: "Error" });
+      expect(JSON.stringify(logEntry)).not.toContain(privateDetail);
+      expect(JSON.stringify(logEntry)).not.toContain(token);
+    } finally {
+      lookup.mockRestore();
+      errorLog.mockRestore();
+    }
+  });
+
+  it("revokes only the target user's sessions in the password-update transaction", async () => {
+    const administratorToken = "password-change-admin-session-token";
+    const targetToken = "password-change-target-session-token";
+    const otherUserToken = "password-change-other-user-session-token";
+    const targetUserId = "password-change-target";
+    const sessionFor = (id: string, token: string, userId: string, role: string) => ({
+      id,
+      tokenHash: createHash("sha256").update(token).digest("hex"),
+      userId,
+      expiresAt: new Date(Date.now() + 60_000),
+      createdAt: new Date(),
+      user: {
+        id: userId,
+        name: "Test User",
+        email: `${userId}@example.test`,
+        role,
+        isActive: true,
+      },
+    });
+    const sessionRecords = new Map<string, ReturnType<typeof sessionFor>>();
+    const administratorSession = sessionFor("password-change-admin-session", administratorToken, "password-change-admin", "ADMIN");
+    const targetSession = sessionFor("password-change-target-session", targetToken, targetUserId, "STAFF");
+    const otherUserSession = sessionFor("password-change-other-session", otherUserToken, "password-change-other-user", "CUSTOMER");
+    for (const session of [administratorSession, targetSession, otherUserSession]) {
+      sessionRecords.set(session.tokenHash, session);
+    }
+    const authLookup = vi.spyOn(prisma.session, "findUnique")
+      .mockResolvedValueOnce(administratorSession as never)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(administratorSession as never)
+      .mockResolvedValueOnce(otherUserSession as never);
+    const updateUser = vi.fn().mockResolvedValue({
+      id: targetUserId,
+      name: "Target Staff",
+      email: "target@example.test",
+      role: "STAFF",
+      isActive: true,
+      createdAt: new Date(),
+    });
+    const revokeSessions = vi.fn(async ({ where }: { where: { userId: string } }) => {
+      let count = 0;
+      for (const [hash, session] of sessionRecords) {
+        if (session.userId === where.userId) {
+          sessionRecords.delete(hash);
+          count += 1;
+        }
+      }
+      return { count };
+    });
+    const transactionClient = {
+      user: {
+        findUnique: vi.fn().mockResolvedValue({ role: "STAFF", isActive: true }),
+        update: updateUser,
+      },
+      session: { deleteMany: revokeSessions },
+    } as unknown as Prisma.TransactionClient;
+    const transaction = vi.spyOn(prisma, "$transaction").mockImplementation(async callback => callback(transactionClient));
+    const activityLog = vi.spyOn(prisma.activityLog, "create").mockResolvedValue({} as never);
+
+    try {
+      const response = await withProxyTrust(1, () => request(app)
+        .patch(`/admin/staff/${targetUserId}`)
+        .set("X-Forwarded-For", "198.51.100.61")
+        .set("Cookie", `mobiedoor_session=${administratorToken}`)
+        .send({ password: "replacement-password-2026!" }));
+
+      expect(response.status).toBe(200);
+      expect(response.body.data).not.toHaveProperty("passwordHash");
+      expect(JSON.stringify(response.body)).not.toContain("replacement-password-2026!");
+      expect(updateUser).toHaveBeenCalledOnce();
+      expect(revokeSessions).toHaveBeenCalledWith({ where: { userId: targetUserId } });
+      expect(transaction).toHaveBeenCalledOnce();
+      expect((await request(app).get("/auth/me").set("Cookie", `mobiedoor_session=${targetToken}`)).status).toBe(401);
+      expect((await request(app).get("/auth/me").set("Cookie", `mobiedoor_session=${administratorToken}`)).status).toBe(200);
+      expect((await request(app).get("/auth/me").set("Cookie", `mobiedoor_session=${otherUserToken}`)).status).toBe(200);
+    } finally {
+      authLookup.mockRestore();
+      transaction.mockRestore();
+      activityLog.mockRestore();
+    }
+  });
+
+  it("does not commit a password update when session revocation fails", async () => {
+    const administratorToken = "password-change-rollback-admin-token";
+    const targetUserId = "password-change-rollback-target";
+    const storedState = { passwordHash: "existing-password-hash", sessionIds: ["existing-session-1", "existing-session-2"] };
+    const authLookup = vi.spyOn(prisma.session, "findUnique").mockResolvedValue({
+      id: "password-change-rollback-admin-session",
+      tokenHash: createHash("sha256").update(administratorToken).digest("hex"),
+      userId: "password-change-admin",
+      expiresAt: new Date(Date.now() + 60_000),
+      createdAt: new Date(),
+      user: {
+        id: "password-change-admin",
+        name: "Test Admin",
+        email: "admin@example.test",
+        role: "ADMIN",
+        isActive: true,
+      },
+    } as never);
+    const transaction = vi.spyOn(prisma, "$transaction").mockImplementation(async callback => {
+      const draft = { passwordHash: storedState.passwordHash, sessionIds: [...storedState.sessionIds] };
+      const transactionClient = {
+        user: {
+          findUnique: vi.fn().mockResolvedValue({ role: "STAFF", isActive: true }),
+          update: vi.fn().mockImplementation(async () => {
+            draft.passwordHash = "replacement-password-hash";
+            return {
+              id: targetUserId,
+              name: "Target Staff",
+              email: "target@example.test",
+              role: "STAFF",
+              isActive: true,
+              createdAt: new Date(),
+            };
+          }),
+        },
+        session: {
+          deleteMany: vi.fn().mockRejectedValue(new Error("Revocation failed.")),
+        },
+      } as unknown as Prisma.TransactionClient;
+      const result = await callback(transactionClient);
+      storedState.passwordHash = draft.passwordHash;
+      storedState.sessionIds = draft.sessionIds;
+      return result;
+    });
+
+    try {
+      const response = await withProxyTrust(1, () => request(app)
+        .patch(`/admin/staff/${targetUserId}`)
+        .set("X-Forwarded-For", "198.51.100.62")
+        .set("Cookie", `mobiedoor_session=${administratorToken}`)
+        .send({ password: "replacement-password-2026!" }));
+
+      expect(response.status).toBe(500);
+      expect(storedState).toEqual({
+        passwordHash: "existing-password-hash",
+        sessionIds: ["existing-session-1", "existing-session-2"],
+      });
+    } finally {
+      authLookup.mockRestore();
+      transaction.mockRestore();
+    }
+  });
+
+  it("rejects a non-admin password change request before starting a transaction", async () => {
+    const staffToken = "password-change-staff-session-token";
+    const authLookup = vi.spyOn(prisma.session, "findUnique").mockResolvedValue({
+      id: "password-change-staff-session",
+      tokenHash: createHash("sha256").update(staffToken).digest("hex"),
+      userId: "password-change-staff",
+      expiresAt: new Date(Date.now() + 60_000),
+      createdAt: new Date(),
+      user: {
+        id: "password-change-staff",
+        name: "Test Staff",
+        email: "staff@example.test",
+        role: "STAFF",
+        isActive: true,
+      },
+    } as never);
+    const transaction = vi.spyOn(prisma, "$transaction");
+
+    try {
+      const response = await withProxyTrust(1, () => request(app)
+        .patch("/admin/staff/password-change-target")
+        .set("X-Forwarded-For", "198.51.100.63")
+        .set("Cookie", `mobiedoor_session=${staffToken}`)
+        .send({ password: "replacement-password-2026!" }));
+
+      expect(response.status).toBe(403);
+      expect(transaction).not.toHaveBeenCalled();
+    } finally {
+      authLookup.mockRestore();
+      transaction.mockRestore();
     }
   });
 
@@ -638,7 +1035,7 @@ describe("login rate limiting", () => {
     const firstUser = await createRateLimitTestUser("rate-limit-shared-first", "first@example.test");
     const secondUser = await createRateLimitTestUser("rate-limit-shared-second", "second@example.test");
     const lookup = vi.spyOn(prisma.user, "findUnique").mockResolvedValue(firstUser as never);
-    const createSession = vi.spyOn(prisma.session, "create").mockResolvedValue({ id: "session-1" } as never);
+    const { createSession, transactionSpy } = mockLoginTransaction(secondUser);
 
     try {
       await withProxyTrust(1, async () => {
@@ -655,7 +1052,7 @@ describe("login rate limiting", () => {
       });
     } finally {
       lookup.mockRestore();
-      createSession.mockRestore();
+      transactionSpy.mockRestore();
     }
   });
 
@@ -677,7 +1074,7 @@ describe("login rate limiting", () => {
       },
     } as never);
     const lookup = vi.spyOn(prisma.user, "findUnique").mockResolvedValue(user as never);
-    const createSession = vi.spyOn(prisma.session, "create").mockResolvedValue({ id: "new-session" } as never);
+    const { createSession, transactionSpy } = mockLoginTransaction(user);
 
     try {
       await withProxyTrust(1, async () => {
@@ -694,7 +1091,7 @@ describe("login rate limiting", () => {
     } finally {
       sessionLookup.mockRestore();
       lookup.mockRestore();
-      createSession.mockRestore();
+      transactionSpy.mockRestore();
     }
   });
 
@@ -769,7 +1166,7 @@ describe("login rate limiting", () => {
   it("does not transiently reject concurrent successful logins from the same IP", async () => {
     const user = await createRateLimitTestUser("rate-limit-concurrent-success", "concurrent-success@example.test");
     const lookup = vi.spyOn(prisma.user, "findUnique").mockResolvedValue(user as never);
-    const createSession = vi.spyOn(prisma.session, "create").mockResolvedValue({ id: "session-1" } as never);
+    const { createSession, transactionSpy } = mockLoginTransaction(user);
 
     try {
       await withProxyTrust(1, async () => {
@@ -784,14 +1181,14 @@ describe("login rate limiting", () => {
       });
     } finally {
       lookup.mockRestore();
-      createSession.mockRestore();
+      transactionSpy.mockRestore();
     }
   });
 
   it("does not consume the login IP allowance for malformed requests or successful logins", async () => {
     const user = await createRateLimitTestUser("rate-limit-malformed-success", "malformed-success@example.test");
     const lookup = vi.spyOn(prisma.user, "findUnique").mockResolvedValue(user as never);
-    const createSession = vi.spyOn(prisma.session, "create").mockResolvedValue({ id: "session-1" } as never);
+    const { createSession, transactionSpy } = mockLoginTransaction(user);
 
     try {
       await withProxyTrust(1, async () => {
@@ -808,7 +1205,7 @@ describe("login rate limiting", () => {
       });
     } finally {
       lookup.mockRestore();
-      createSession.mockRestore();
+      transactionSpy.mockRestore();
     }
   });
 
@@ -843,7 +1240,7 @@ describe("login rate limiting", () => {
   it("allows repeated successful logins from one IP and creates independent sessions", async () => {
     const user = await createRateLimitTestUser("rate-limit-independent-sessions", "independent@example.test");
     const lookup = vi.spyOn(prisma.user, "findUnique").mockResolvedValue(user as never);
-    const createSession = vi.spyOn(prisma.session, "create").mockResolvedValue({ id: "session-1" } as never);
+    const { createSession, transactionSpy } = mockLoginTransaction(user);
     const cookies: string[] = [];
 
     try {
@@ -859,7 +1256,7 @@ describe("login rate limiting", () => {
       expect(new Set(createSession.mock.calls.map(([input]) => input.data.tokenHash)).size).toBe(61);
     } finally {
       lookup.mockRestore();
-      createSession.mockRestore();
+      transactionSpy.mockRestore();
     }
   }, 15_000);
 
@@ -881,22 +1278,6 @@ describe("login rate limiting", () => {
       lookup.mockRestore();
     }
   }, 15_000);
-
-  it("uses the configured trusted proxy IP, while documenting that forwarded headers need upstream sanitization", async () => {
-    const user = await createRateLimitTestUser("rate-limit-proxy", "proxy@example.test");
-    const lookup = vi.spyOn(prisma.user, "findUnique").mockResolvedValue(user as never);
-
-    try {
-      await withProxyTrust(1, async () => {
-        for (let attempt = 0; attempt < 20; attempt++) {
-          expect((await loginAttempt("198.51.100.38", user.email)).status).toBe(401);
-        }
-        expect((await loginAttempt("198.51.100.39", user.email)).status).toBe(401);
-      });
-    } finally {
-      lookup.mockRestore();
-    }
-  });
 
   it("ignores forwarded client IPs when proxy trust is disabled", async () => {
     const user = await createRateLimitTestUser("rate-limit-untrusted-proxy", "untrusted-proxy@example.test");

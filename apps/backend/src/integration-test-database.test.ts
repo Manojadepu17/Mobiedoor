@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import {
+  validateSellMobileTestDatabaseUrl,
+  validateTestDatabaseUrl,
+} from "./integration-test-database.js";
+
+describe("integration test database URL validation", () => {
+  it("requires TEST_DATABASE_URL rather than falling back to DATABASE_URL", () => {
+    expect(() => validateTestDatabaseUrl(undefined)).toThrow(
+      "TEST_DATABASE_URL is required for database integration tests.",
+    );
+    expect(() => validateTestDatabaseUrl("  ")).toThrow(
+      "TEST_DATABASE_URL is required for database integration tests.",
+    );
+  });
+
+  it.each(["localhost", "127.0.0.1", "[::1]"])("accepts local MySQL host %s for mobiedoor_test", host => {
+    const url = `mysql://${host}:3306/mobiedoor_test`;
+    expect(validateTestDatabaseUrl(url)).toBe(url);
+  });
+
+  it("rejects remote hosts", () => {
+    expect(() => validateTestDatabaseUrl("mysql://db.example.com/mobiedoor_test"))
+      .toThrow("TEST_DATABASE_URL must target local MySQL database mobiedoor_test.");
+  });
+
+  it.each(["mobiedoor", "other_database"])("rejects database name %s", database => {
+    expect(() => validateTestDatabaseUrl(`mysql://localhost/${database}`))
+      .toThrow("TEST_DATABASE_URL must target local MySQL database mobiedoor_test.");
+  });
+
+  it("rejects malformed URLs", () => {
+    expect(() => validateTestDatabaseUrl("not-a-database-url"))
+      .toThrow("TEST_DATABASE_URL must target local MySQL database mobiedoor_test.");
+  });
+
+  it("rejects unsupported protocols", () => {
+    expect(() => validateTestDatabaseUrl("postgresql://localhost/mobiedoor_test"))
+      .toThrow("TEST_DATABASE_URL must target local MySQL database mobiedoor_test.");
+  });
+});
+
+describe("Sell Mobile integration test database URL validation", () => {
+  it("requires SELL_MOBILE_TEST_DATABASE_URL", () => {
+    expect(() => validateSellMobileTestDatabaseUrl(undefined)).toThrow(
+      "SELL_MOBILE_TEST_DATABASE_URL is required for database integration tests.",
+    );
+    expect(() => validateSellMobileTestDatabaseUrl("  ")).toThrow(
+      "SELL_MOBILE_TEST_DATABASE_URL is required for database integration tests.",
+    );
+  });
+
+  it.each(["localhost", "127.0.0.1", "[::1]"])("accepts local MySQL host %s for mobiedoor_sell_test", host => {
+    const url = `mysql://${host}:3306/mobiedoor_sell_test`;
+    expect(validateSellMobileTestDatabaseUrl(url)).toBe(url);
+  });
+
+  it("rejects remote hosts", () => {
+    expect(() => validateSellMobileTestDatabaseUrl("mysql://db.example.com/mobiedoor_sell_test"))
+      .toThrow("SELL_MOBILE_TEST_DATABASE_URL must target local MySQL database mobiedoor_sell_test.");
+  });
+
+  it.each(["mobiedoor_test", "mobiedoor", "production", "other_database"])(
+    "rejects database name %s",
+    database => {
+      expect(() => validateSellMobileTestDatabaseUrl(`mysql://localhost/${database}`))
+        .toThrow("SELL_MOBILE_TEST_DATABASE_URL must target local MySQL database mobiedoor_sell_test.");
+    },
+  );
+
+  it("rejects malformed URLs and unsupported protocols", () => {
+    expect(() => validateSellMobileTestDatabaseUrl("not-a-database-url"))
+      .toThrow("SELL_MOBILE_TEST_DATABASE_URL must target local MySQL database mobiedoor_sell_test.");
+    expect(() => validateSellMobileTestDatabaseUrl("postgresql://localhost/mobiedoor_sell_test"))
+      .toThrow("SELL_MOBILE_TEST_DATABASE_URL must target local MySQL database mobiedoor_sell_test.");
+  });
+});
