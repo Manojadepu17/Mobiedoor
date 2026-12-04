@@ -33,12 +33,6 @@ export function listBrands(search?: string) {
   return prisma.sellMobileBrand.findMany({
     where: {
       isActive: true,
-      models: {
-        some: {
-          isActive: true,
-          variants: { some: { isActive: true } },
-        },
-      },
       ...(search ? { name: { contains: search } } : {}),
     },
     orderBy: { name: "asc" },

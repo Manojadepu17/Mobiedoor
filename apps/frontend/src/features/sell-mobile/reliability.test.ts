@@ -59,4 +59,11 @@ describe("Sell Mobile request reliability", () => {
     expect(sellMobileErrorPresentation(new ApiError("Missing", 503, "DATABASE_SCHEMA_UNAVAILABLE")).heading)
       .toBe("Database setup required");
   });
+
+  it("identifies an unregistered Sell Mobile API route instead of reporting a generic outage", () => {
+    const failure = sellMobileErrorPresentation(new ApiError("Request failed", 404));
+    expect(failure.heading).toBe("Sell Mobile API route not found");
+    expect(failure.message).toContain("deployed Render revision");
+    expect(failure.message).toContain("Vercel /api rewrite");
+  });
 });

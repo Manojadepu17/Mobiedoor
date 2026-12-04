@@ -116,7 +116,7 @@ async function main() {
     const brand = await prisma.sellMobileBrand.upsert({
       where: { normalizedKey: normalizedKey(name) },
       create: { name, normalizedKey: normalizedKey(name), isActive: true },
-      update: {},
+      update: { isActive: true },
       select: { id: true },
     });
     upserted += 1;

@@ -450,7 +450,14 @@ export default function SellMobilePage() {
             </div>
             {brands.isPending && <div className="sell-mobile-skeleton-grid" aria-label="Loading brands">{Array.from({ length: 8 }, (_, index) => <span key={index} />)}</div>}
             {brands.isError && <div role="alert"><p>{sellMobileErrorPresentation(brands.error).message}</p><button type="button" className="sell-mobile-secondary-button" disabled={brands.isFetching} onClick={() => void brands.refetch()}>{brands.isFetching ? "Retrying…" : "Retry"}</button></div>}
-            {brands.data?.length === 0 && <p role="status">No brands are currently available.</p>}
+            {brands.data?.length === 0 && (
+              <div role="status">
+                <p>No active brands are available in the Sell Mobile catalogue yet. Please try again later.</p>
+                <button type="button" className="sell-mobile-secondary-button" disabled={brands.isFetching} onClick={() => void brands.refetch()}>
+                  {brands.isFetching ? "Refreshing…" : "Refresh catalogue"}
+                </button>
+              </div>
+            )}
           </div>
         )}
 

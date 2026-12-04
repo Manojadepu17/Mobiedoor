@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "../lib/prisma.js";
-import { getPublishedQuestionnaire } from "./catalog-service.js";
+import { getPublishedQuestionnaire, listBrands } from "./catalog-service.js";
 
 describe("Sell Mobile device-scoped questionnaires", () => {
   beforeEach(() => {
@@ -50,5 +50,18 @@ describe("Sell Mobile device-scoped questionnaires", () => {
     expect(query).toHaveBeenNthCalledWith(3, expect.objectContaining({
       where: expect.objectContaining({ modelId: null, variantId: null, status: "PUBLISHED" }),
     }));
+  });
+});
+
+describe("Sell Mobile public brand catalogue", () => {
+  it("includes active brands even when they have no active models or variants", async () => {
+    const activeBrands = [{ id: "brand-1", name: "Apple" }];
+    const query = vi.spyOn(prisma.sellMobileBrand, "findMany").mockResolvedValue(activeBrands as never);
+
+    await expect(listBrands()).resolves.toEqual(activeBrands);
+    expect(query).toHaveBeenCalledWith(expect.objectContaining({
+      where: { isActive: true },
+    }));
+    expect(query.mock.calls[0][0]).not.toHaveProperty("where.models");
   });
 });

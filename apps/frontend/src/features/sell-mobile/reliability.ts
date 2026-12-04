@@ -16,6 +16,12 @@ export function sellMobileQueryRetryDelay(attempt: number, error: unknown) {
 }
 
 export function sellMobileErrorPresentation(error: unknown) {
+  if (error instanceof ApiError && getApiErrorStatus(error) === 404 && !error.code) {
+    return {
+      heading: "Sell Mobile API route not found",
+      message: "The backend returned HTTP 404 for a Sell Mobile endpoint. Check that the deployed Render revision includes the Sell Mobile routes and that the Vercel /api rewrite forwards the complete path, then retry.",
+    };
+  }
   if (error instanceof ApiError && error.code === "DATABASE_SCHEMA_UNAVAILABLE") {
     return {
       heading: "Database setup required",
