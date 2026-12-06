@@ -6,6 +6,19 @@ if (!["development", "test", "production"].includes(nodeEnv)) {
   throw new Error("NODE_ENV must be development, test, or production.");
 }
 const isProduction = nodeEnv === "production";
+const deploymentEnvironment = process.env.DEPLOYMENT_ENV?.trim() || (isProduction ? undefined : nodeEnv);
+if (!deploymentEnvironment) {
+  throw new Error("DEPLOYMENT_ENV is required when NODE_ENV=production.");
+}
+if (!["development", "test", "preview", "production"].includes(deploymentEnvironment)) {
+  throw new Error("DEPLOYMENT_ENV must be development, test, preview, or production.");
+}
+if (isProduction && !["preview", "production"].includes(deploymentEnvironment)) {
+  throw new Error("DEPLOYMENT_ENV must be preview or production when NODE_ENV=production.");
+}
+if (!isProduction && ["preview", "production"].includes(deploymentEnvironment)) {
+  throw new Error("Preview and Production deployments must use NODE_ENV=production.");
+}
 
 function required(name: string) {
   const value = process.env[name]?.trim();
@@ -58,13 +71,19 @@ if (Boolean(msg91AuthKey) !== Boolean(msg91OtpTemplateId)) {
 const databaseUrl = isProduction ? required("DATABASE_URL") : process.env.DATABASE_URL;
 const frontendUrl = isProduction ? required("FRONTEND_URL") : (process.env.FRONTEND_URL ?? "http://localhost:5173");
 if (nodeEnv === "development" && databaseUrl) assertLocalDevelopmentDatabaseUrl(databaseUrl);
-const { frontendUrl: parsedFrontendUrl, frontendOrigins } = resolveFrontendOrigins(frontendUrl, isProduction);
+const { frontendUrl: parsedFrontendUrl, frontendOrigins } = resolveFrontendOrigins(
+  frontendUrl,
+  deploymentEnvironment,
+  isProduction,
+  process.env.FRONTEND_ALLOWED_ORIGINS,
+);
 if (isProduction && databaseUrl && !databaseUrl.startsWith("mysql://")) {
   throw new Error("DATABASE_URL must be a MySQL connection URL in production.");
 }
 
 export const config = {
   isProduction,
+  deploymentEnvironment,
   msg91AuthKey,
   msg91OtpTemplateId,
   databaseUrl,
