@@ -16,7 +16,7 @@ const requiredProductionOrigins = [
 const previewDeploymentOrigin = "https://mobiedoor-git-fix-tidb-sell-mobil-c2626b-manojadepu17s-projects.vercel.app";
 
 describe("frontend origin configuration", () => {
-  it.each([canonicalProductionOrigin, vercelProductionOrigin])(
+  it.each([canonicalProductionOrigin, vercelProductionOrigin, productionDeploymentOrigin])(
     "allows the exact three Production origins when FRONTEND_URL is %s without a deployment flag",
     frontendUrl => {
       const deploymentEnvironment = resolveDeploymentEnvironment("production", undefined, frontendUrl);
