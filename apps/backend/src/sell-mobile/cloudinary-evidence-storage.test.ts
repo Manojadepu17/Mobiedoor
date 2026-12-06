@@ -87,6 +87,47 @@ describe("CloudinarySellMobileEvidenceStorageProvider", () => {
     expect(result.storageKey).not.toContain("https://");
   });
 
+  it("uses a configured Preview folder and validates its storage keys", async () => {
+    const previewFolder = "mobiedoor/sell-mobile/evidence-preview";
+    const previewProvider = new CloudinarySellMobileEvidenceStorageProvider({
+      ...credentials,
+      evidenceFolder: previewFolder,
+    });
+
+    const result = await previewProvider.upload({
+      requestId: "request-1",
+      kind: "front",
+      fileName: "front.jpg",
+      contentType: "image/jpeg",
+      bytes: Buffer.from("test-image"),
+    });
+
+    const options = mocks.uploadStream.mock.calls[0]![0];
+    const stored = JSON.parse(result.storageKey);
+
+    expect(options.folder).toBe(previewFolder);
+    expect(stored.publicId).toMatch(
+      /^mobiedoor\/sell-mobile\/evidence-preview\//,
+    );
+
+    await previewProvider.getTemporaryAccessUrl(result.storageKey);
+
+    expect(mocks.privateDownloadUrl).toHaveBeenCalledWith(
+      stored.publicId,
+      "jpg",
+      expect.any(Object),
+    );
+  });
+
+  it("rejects invalid evidence folders", () => {
+    expect(
+      () => new CloudinarySellMobileEvidenceStorageProvider({
+        ...credentials,
+        evidenceFolder: "../outside",
+      }),
+    ).toThrow("Invalid Cloudinary evidence folder.");
+  });
+
   it("rejects unsupported image types", async () => {
     await expect(provider.upload({
       requestId: "request-1",

@@ -44,6 +44,7 @@ if (config.cloudinaryCloudName && config.cloudinaryApiKey && config.cloudinaryAp
     cloudName: config.cloudinaryCloudName,
     apiKey: config.cloudinaryApiKey,
     apiSecret: config.cloudinaryApiSecret,
+    evidenceFolder: process.env.SELL_MOBILE_EVIDENCE_FOLDER,
   }));
 }
 const MAX_PAGE_SIZE = 50;

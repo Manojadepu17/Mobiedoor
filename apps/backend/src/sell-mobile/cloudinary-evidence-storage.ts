@@ -22,11 +22,13 @@ export class CloudinarySellMobileEvidenceStorageProvider
   implements SellMobileEvidenceStorageProvider
 {
   readonly name = "cloudinary";
+  private readonly evidenceFolder: string;
 
   constructor(credentials: {
     cloudName: string;
     apiKey: string;
     apiSecret: string;
+    evidenceFolder?: string;
   }) {
     if (
       !credentials.cloudName.trim() ||
@@ -35,6 +37,21 @@ export class CloudinarySellMobileEvidenceStorageProvider
     ) {
       throw new Error("Cloudinary evidence storage credentials are incomplete.");
     }
+
+    const evidenceFolder = credentials.evidenceFolder ?? EVIDENCE_FOLDER;
+
+    if (
+      typeof evidenceFolder !== "string" ||
+      evidenceFolder.split("/").some(
+        (segment) =>
+          !segment ||
+          /^[A-Za-z0-9_-]+$/.exec(segment)?.[0] !== segment,
+      )
+    ) {
+      throw new Error("Invalid Cloudinary evidence folder.");
+    }
+
+    this.evidenceFolder = evidenceFolder;
 
     cloudinary.config({
       cloud_name: credentials.cloudName,
@@ -61,13 +78,13 @@ export class CloudinarySellMobileEvidenceStorageProvider
       throw new Error("Inspection evidence image is empty.");
     }
 
-    const publicId = `${EVIDENCE_FOLDER}/${randomUUID()}`;
+    const publicId = `${this.evidenceFolder}/${randomUUID()}`;
 
     const result = await new Promise<{ public_id: string; format: string }>(
       (resolve, reject) => {
         const stream = cloudinary.uploader.upload_stream(
           {
-            folder: EVIDENCE_FOLDER,
+            folder: this.evidenceFolder,
             public_id: publicId.split("/").pop(),
             resource_type: "image",
             type: "authenticated",
@@ -120,7 +137,7 @@ export class CloudinarySellMobileEvidenceStorageProvider
 
     if (
       typeof stored.publicId !== "string" ||
-      !stored.publicId.startsWith(`${EVIDENCE_FOLDER}/`) ||
+      !stored.publicId.startsWith(`${this.evidenceFolder}/`) ||
       typeof stored.format !== "string" ||
       !ALLOWED_FORMATS.has(stored.format)
     ) {
