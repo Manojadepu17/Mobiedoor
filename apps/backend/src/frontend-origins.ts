@@ -3,6 +3,7 @@ const vercelProductionFrontendOrigin = "https://mobiedoor.vercel.app";
 const productionDeploymentOrigin = "https://mobiedoor-lvf37fmf7-manojadepu17s-projects.vercel.app";
 const previewFrontendOrigin = "https://mobiedoor-git-fix-tidb-sell-mobil-c2626b-manojadepu17s-projects.vercel.app";
 const explicitlyApprovedProductionOrigins = [
+  canonicalProductionFrontendOrigin,
   vercelProductionFrontendOrigin,
   productionDeploymentOrigin,
 ] as const;

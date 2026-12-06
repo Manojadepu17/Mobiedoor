@@ -16,25 +16,17 @@ const requiredProductionOrigins = [
 const previewDeploymentOrigin = "https://mobiedoor-git-fix-tidb-sell-mobil-c2626b-manojadepu17s-projects.vercel.app";
 
 describe("frontend origin configuration", () => {
-  it("allows the exact three Production origins with the documented configuration and no deployment flag", () => {
-    const frontendUrl = `${canonicalProductionOrigin}/`;
-    const deploymentEnvironment = resolveDeploymentEnvironment("production", undefined, frontendUrl);
-    const result = resolveFrontendOrigins(frontendUrl, deploymentEnvironment, true, undefined);
+  it.each([canonicalProductionOrigin, vercelProductionOrigin])(
+    "allows the exact three Production origins when FRONTEND_URL is %s without a deployment flag",
+    frontendUrl => {
+      const deploymentEnvironment = resolveDeploymentEnvironment("production", undefined, frontendUrl);
+      const result = resolveFrontendOrigins(frontendUrl, deploymentEnvironment, true, undefined);
 
-    expect(deploymentEnvironment).toBe("production");
-    expect(result.frontendUrl).toBe(canonicalProductionOrigin);
-    expect(result.frontendOrigins).toEqual(requiredProductionOrigins);
-  });
-
-  it("accepts each required exact Production origin", () => {
-    const frontendUrl = `${canonicalProductionOrigin}/`;
-    const deploymentEnvironment = resolveDeploymentEnvironment("production", undefined, frontendUrl);
-    const result = resolveFrontendOrigins(frontendUrl, deploymentEnvironment, true, undefined);
-
-    for (const origin of requiredProductionOrigins) {
-      expect(result.frontendOrigins).toContain(origin);
+      expect(deploymentEnvironment).toBe("production");
+      expect(result.frontendUrl).toBe(frontendUrl);
+      expect([...result.frontendOrigins].sort()).toEqual([...requiredProductionOrigins].sort());
     }
-  });
+  );
 
   it("starts Production config with the documented variables and no deployment flag", () => {
     const environment = { ...process.env };
