@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { resolveDeploymentEnvironment, resolveFrontendOrigins } from "./frontend-origins.js";
 
@@ -5,10 +9,12 @@ const productionDeploymentOrigin = "https://mobiedoor-lvf37fmf7-manojadepu17s-pr
 const previewDeploymentOrigin = "https://mobiedoor-git-fix-tidb-sell-mobil-c2626b-manojadepu17s-projects.vercel.app";
 
 describe("frontend origin configuration", () => {
-  it("allows the configured Production origin and the supplied Production deployment origin only", () => {
-    const deploymentEnvironment = resolveDeploymentEnvironment("production", "production");
-    const result = resolveFrontendOrigins("https://mobiedoor.vercel.app/", deploymentEnvironment, true, undefined);
+  it("allows both exact Production origins with the documented configuration and no deployment flag", () => {
+    const frontendUrl = "https://mobiedoor.vercel.app/";
+    const deploymentEnvironment = resolveDeploymentEnvironment("production", undefined, frontendUrl);
+    const result = resolveFrontendOrigins(frontendUrl, deploymentEnvironment, true, undefined);
 
+    expect(deploymentEnvironment).toBe("production");
     expect(result.frontendUrl).toBe("https://mobiedoor.vercel.app");
     expect(result.frontendOrigins).toEqual([
       "https://mobiedoor.vercel.app",
@@ -16,10 +22,31 @@ describe("frontend origin configuration", () => {
     ]);
   });
 
+  it("starts Production config with the documented variables and no deployment flag", () => {
+    const environment = { ...process.env };
+    delete environment.DEPLOYMENT_ENV;
+    delete environment.FRONTEND_ALLOWED_ORIGINS;
+    Object.assign(environment, {
+      NODE_ENV: "production",
+      FRONTEND_URL: "https://mobiedoor.vercel.app/",
+      DATABASE_URL: "mysql://test.invalid/mobiedoor",
+      CLOUDINARY_CLOUD_NAME: "test-cloud",
+      CLOUDINARY_API_KEY: "test-key",
+      CLOUDINARY_API_SECRET: "test-secret",
+      DOTENV_CONFIG_PATH: join(tmpdir(), `mobiedoor-missing-${process.pid}.env`),
+    });
+
+    expect(() => execFileSync(
+      process.execPath,
+      ["--import", "tsx", "--input-type=module", "-e", "await import('./src/config.ts')"],
+      { cwd: fileURLToPath(new URL("../", import.meta.url)), env: environment, stdio: "pipe" },
+    )).not.toThrow();
+  });
+
   it("does not automatically allow custom, apex, Preview, or lookalike origins in Production", () => {
     const result = resolveFrontendOrigins(
       "https://mobiedoor.vercel.app",
-      resolveDeploymentEnvironment("production", "production"),
+      resolveDeploymentEnvironment("production", undefined, "https://mobiedoor.vercel.app"),
       true,
       undefined,
     );
@@ -31,18 +58,16 @@ describe("frontend origin configuration", () => {
   });
 
   it("does not add Production origins in Preview even with a production Node runtime", () => {
-    const deploymentEnvironment = resolveDeploymentEnvironment("production", "preview");
+    const deploymentEnvironment = resolveDeploymentEnvironment("production", undefined, previewDeploymentOrigin);
     const result = resolveFrontendOrigins(
       previewDeploymentOrigin,
       deploymentEnvironment,
       true,
-      "https://mobiedoor-preview-approved.example",
+      undefined,
     );
 
-    expect(result.frontendOrigins).toEqual([
-      previewDeploymentOrigin,
-      "https://mobiedoor-preview-approved.example",
-    ]);
+    expect(deploymentEnvironment).toBe("preview");
+    expect(result.frontendOrigins).toEqual([previewDeploymentOrigin]);
     expect(result.frontendOrigins).not.toContain("https://www.mobedoor.com");
     expect(result.frontendOrigins).not.toContain("https://mobedoor.com");
     expect(result.frontendOrigins).not.toContain("https://mobiedoor.vercel.app");
@@ -82,6 +107,15 @@ describe("frontend origin configuration", () => {
         undefined,
       )).toThrow("Preview frontend origins must not use a Production origin.");
     }
+  });
+
+  it("rejects a Preview origin configured for Production", () => {
+    expect(() => resolveDeploymentEnvironment("production", "production", previewDeploymentOrigin)).toThrow(
+      "Production deployments must use a known Production frontend origin.",
+    );
+    expect(() => resolveDeploymentEnvironment("production", "production", "https://untrusted.example")).toThrow(
+      "Production deployments must use a known Production frontend origin.",
+    );
   });
 
   it("preserves development localhost compatibility without Production origins", () => {
@@ -149,20 +183,20 @@ describe("frontend origin configuration", () => {
     )).toThrow("FRONTEND_ALLOWED_ORIGINS must contain exact origins without paths or queries.");
   });
 
-  it("requires an explicit valid deployment environment for production runtime", () => {
-    expect(() => resolveDeploymentEnvironment("production", undefined)).toThrow(
-      "DEPLOYMENT_ENV is required when NODE_ENV=production.",
-    );
-    expect(() => resolveDeploymentEnvironment("production", "staging")).toThrow(
+  it("validates an optional deployment environment without requiring it", () => {
+    expect(resolveDeploymentEnvironment("production", "production", "https://mobiedoor.vercel.app")).toBe("production");
+    expect(resolveDeploymentEnvironment("production", "preview", previewDeploymentOrigin)).toBe("preview");
+    expect(() => resolveDeploymentEnvironment("production", "staging", "https://mobiedoor.vercel.app")).toThrow(
       "DEPLOYMENT_ENV must be development, test, preview, or production.",
     );
-    expect(() => resolveDeploymentEnvironment("production", "development")).toThrow(
+    expect(() => resolveDeploymentEnvironment("production", "development", "https://mobiedoor.vercel.app")).toThrow(
       "DEPLOYMENT_ENV must be preview or production when NODE_ENV=production.",
     );
-    expect(() => resolveDeploymentEnvironment("development", "preview")).toThrow(
+    expect(() => resolveDeploymentEnvironment("development", "preview", "http://localhost:5173")).toThrow(
       "Preview and Production deployments must use NODE_ENV=production.",
     );
-    expect(resolveDeploymentEnvironment("production", "preview")).toBe("preview");
-    expect(resolveDeploymentEnvironment("production", "production")).toBe("production");
+    expect(() => resolveDeploymentEnvironment("production", undefined, "https://unknown.example")).toThrow(
+      "FRONTEND_URL must identify a known Production or Preview origin when NODE_ENV=production.",
+    );
   });
 });

@@ -6,7 +6,6 @@ if (!["development", "test", "production"].includes(nodeEnv)) {
   throw new Error("NODE_ENV must be development, test, or production.");
 }
 const isProduction = nodeEnv === "production";
-const deploymentEnvironment = resolveDeploymentEnvironment(nodeEnv, process.env.DEPLOYMENT_ENV);
 
 function required(name: string) {
   const value = process.env[name]?.trim();
@@ -58,6 +57,7 @@ if (Boolean(msg91AuthKey) !== Boolean(msg91OtpTemplateId)) {
 }
 const databaseUrl = isProduction ? required("DATABASE_URL") : process.env.DATABASE_URL;
 const frontendUrl = isProduction ? required("FRONTEND_URL") : (process.env.FRONTEND_URL ?? "http://localhost:5173");
+const deploymentEnvironment = resolveDeploymentEnvironment(nodeEnv, process.env.DEPLOYMENT_ENV, frontendUrl);
 if (nodeEnv === "development" && databaseUrl) assertLocalDevelopmentDatabaseUrl(databaseUrl);
 const { frontendUrl: parsedFrontendUrl, frontendOrigins } = resolveFrontendOrigins(
   frontendUrl,

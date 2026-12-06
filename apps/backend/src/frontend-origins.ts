@@ -1,5 +1,6 @@
 const canonicalProductionFrontendOrigin = "https://mobiedoor.vercel.app";
 const productionDeploymentOrigin = "https://mobiedoor-lvf37fmf7-manojadepu17s-projects.vercel.app";
+const previewFrontendOrigin = "https://mobiedoor-git-fix-tidb-sell-mobil-c2626b-manojadepu17s-projects.vercel.app";
 const explicitlyApprovedProductionOrigins = [
   productionDeploymentOrigin,
 ] as const;
@@ -7,11 +8,26 @@ const knownProductionFrontendOrigins = new Set([
   canonicalProductionFrontendOrigin,
   ...explicitlyApprovedProductionOrigins,
 ]);
+const knownPreviewFrontendOrigins = new Set([previewFrontendOrigin]);
 
-export function resolveDeploymentEnvironment(nodeEnv: string, configuredEnvironment: string | undefined) {
-  const deploymentEnvironment = configuredEnvironment?.trim() || (nodeEnv === "production" ? undefined : nodeEnv);
+export function resolveDeploymentEnvironment(
+  nodeEnv: string,
+  configuredEnvironment: string | undefined,
+  frontendUrl: string,
+) {
+  const frontendOrigin = parseOrigin(frontendUrl, "FRONTEND_URL").origin;
+  let deploymentEnvironment = configuredEnvironment?.trim();
+
   if (!deploymentEnvironment) {
-    throw new Error("DEPLOYMENT_ENV is required when NODE_ENV=production.");
+    if (nodeEnv !== "production") {
+      deploymentEnvironment = nodeEnv;
+    } else if (knownProductionFrontendOrigins.has(frontendOrigin)) {
+      deploymentEnvironment = "production";
+    } else if (knownPreviewFrontendOrigins.has(frontendOrigin)) {
+      deploymentEnvironment = "preview";
+    } else {
+      throw new Error("FRONTEND_URL must identify a known Production or Preview origin when NODE_ENV=production.");
+    }
   }
   if (!["development", "test", "preview", "production"].includes(deploymentEnvironment)) {
     throw new Error("DEPLOYMENT_ENV must be development, test, preview, or production.");
@@ -21,6 +37,14 @@ export function resolveDeploymentEnvironment(nodeEnv: string, configuredEnvironm
   }
   if (nodeEnv !== "production" && ["preview", "production"].includes(deploymentEnvironment)) {
     throw new Error("Preview and Production deployments must use NODE_ENV=production.");
+  }
+  if (nodeEnv === "production" && deploymentEnvironment === "production" &&
+      !knownProductionFrontendOrigins.has(frontendOrigin)) {
+    throw new Error("Production deployments must use a known Production frontend origin.");
+  }
+  if (nodeEnv === "production" && deploymentEnvironment === "preview" &&
+      knownProductionFrontendOrigins.has(frontendOrigin)) {
+    throw new Error("Preview deployments must not use a Production frontend origin.");
   }
   return deploymentEnvironment;
 }
