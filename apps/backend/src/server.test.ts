@@ -1,4 +1,8 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import bcrypt from "bcryptjs";
 import { MemoryStore, rateLimit } from "express-rate-limit";
 import request from "supertest";
@@ -70,7 +74,97 @@ function expectRetryAfterWithinWindow(response: request.Response, windowMs: numb
   expect(retryAfter).toBeLessThanOrEqual(expectedRemainingSeconds + 2);
 }
 
+function runCorsPreflightScenario(
+  frontendUrl: string,
+  expectedDeploymentEnvironment: "production" | "preview",
+  allowedOrigins: string[],
+  rejectedOrigins: string[],
+) {
+  const environment = { ...process.env };
+  delete environment.DEPLOYMENT_ENV;
+  delete environment.FRONTEND_ALLOWED_ORIGINS;
+  delete environment.MSG91_AUTH_KEY;
+  delete environment.MSG91_OTP_TEMPLATE_ID;
+  delete environment.SELL_MOBILE_AI_ENDPOINT;
+  delete environment.SELL_MOBILE_AI_API_KEY;
+  delete environment.SELL_MOBILE_AI_MODEL;
+  Object.assign(environment, {
+    NODE_ENV: "production",
+    FRONTEND_URL: frontendUrl,
+    DATABASE_URL: "mysql://test.invalid/mobiedoor",
+    CLOUDINARY_CLOUD_NAME: "test-cloud",
+    CLOUDINARY_API_KEY: "test-key",
+    CLOUDINARY_API_SECRET: "test-secret",
+    DOTENV_CONFIG_PATH: join(tmpdir(), `mobiedoor-cors-missing-${process.pid}.env`),
+    PORT: "4000",
+    TRUST_PROXY: "0",
+  });
+
+  const script = `
+    import assert from "node:assert/strict";
+    const { config } = await import("./src/config.ts");
+    assert.equal(config.deploymentEnvironment, ${JSON.stringify(expectedDeploymentEnvironment)});
+    process.env.NODE_ENV = "test";
+    const { app } = await import("./src/server.ts");
+    const { default: request } = await import("supertest");
+    const allowedOrigins = ${JSON.stringify(allowedOrigins)};
+    const rejectedOrigins = ${JSON.stringify(rejectedOrigins)};
+
+    for (const origin of allowedOrigins) {
+      const response = await request(app)
+        .options("/auth/login")
+        .set("Origin", origin)
+        .set("Access-Control-Request-Method", "POST");
+      assert.equal(response.status, 204);
+      assert.equal(response.headers["access-control-allow-origin"], origin);
+      assert.equal(response.headers["access-control-allow-credentials"], "true");
+    }
+
+    for (const origin of rejectedOrigins) {
+      const response = await request(app)
+        .options("/auth/login")
+        .set("Origin", origin)
+        .set("Access-Control-Request-Method", "POST");
+      assert.equal(response.headers["access-control-allow-origin"], undefined);
+      assert.equal(response.headers["access-control-allow-credentials"], undefined);
+    }
+  `;
+
+  expect(() => execFileSync(
+    process.execPath,
+    ["--import", "tsx", "--input-type=module", "-e", script],
+    { cwd: fileURLToPath(new URL("../", import.meta.url)), env: environment, stdio: "pipe" },
+  )).not.toThrow();
+}
+
 describe("public API security and contracts", () => {
+  it("allows credentialed Production preflights from all approved origins and rejects untrusted origins", () => {
+    runCorsPreflightScenario(
+      "https://www.mobedoor.com",
+      "production",
+      [
+        "https://www.mobedoor.com",
+        "https://mobiedoor.vercel.app",
+        "https://mobiedoor-lvf37fmf7-manojadepu17s-projects.vercel.app",
+      ],
+      ["https://untrusted.example"],
+    );
+  });
+
+  it("allows the Preview preflight and rejects every Production origin", () => {
+    runCorsPreflightScenario(
+      "https://mobiedoor-git-fix-tidb-sell-mobil-c2626b-manojadepu17s-projects.vercel.app",
+      "preview",
+      ["https://mobiedoor-git-fix-tidb-sell-mobil-c2626b-manojadepu17s-projects.vercel.app"],
+      [
+        "https://www.mobedoor.com",
+        "https://mobiedoor.vercel.app",
+        "https://mobiedoor-lvf37fmf7-manojadepu17s-projects.vercel.app",
+        "https://untrusted.example",
+      ],
+    );
+  });
+
   it("adds no-store cache protection to successful API responses", async () => {
     const response = await request(app)
       .options("/auth/login")
@@ -79,6 +173,18 @@ describe("public API security and contracts", () => {
 
     expect(response.status).toBe(204);
     expect(response.headers["cache-control"]).toBe("private, no-store");
+    expect(response.headers["access-control-allow-origin"]).toBe(config.frontendUrl);
+    expect(response.headers["access-control-allow-credentials"]).toBe("true");
+  });
+
+  it("does not reflect untrusted origins in preflight responses", async () => {
+    const response = await request(app)
+      .options("/auth/login")
+      .set("Origin", "https://untrusted.example")
+      .set("Access-Control-Request-Method", "POST");
+
+    expect(response.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(response.headers["access-control-allow-credentials"]).toBeUndefined();
   });
 
   it("allows the equivalent loopback frontend origin without allowing arbitrary origins", async () => {
@@ -103,6 +209,23 @@ describe("public API security and contracts", () => {
 
     expect(rejected.status).toBe(403);
     expect(rejected.body.error.code).toBe("ORIGIN_NOT_ALLOWED");
+    expect(rejected.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+
+  it("rejects state-changing requests without an Origin header in Production", async () => {
+    const originalIsProduction = config.isProduction;
+    config.isProduction = true;
+
+    try {
+      const response = await request(app)
+        .post("/auth/login")
+        .send({ email: "not-an-email", password: "short" });
+
+      expect(response.status).toBe(403);
+      expect(response.body.error.code).toBe("ORIGIN_REQUIRED");
+    } finally {
+      config.isProduction = originalIsProduction;
+    }
   });
 
   it("adds no-store cache protection to API error responses", async () => {
