@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { resolveFrontendOrigins } from "./frontend-origins.js";
 
 const nodeEnv = process.env.NODE_ENV ?? "development";
 if (!["development", "test", "production"].includes(nodeEnv)) {
@@ -57,20 +58,7 @@ if (Boolean(msg91AuthKey) !== Boolean(msg91OtpTemplateId)) {
 const databaseUrl = isProduction ? required("DATABASE_URL") : process.env.DATABASE_URL;
 const frontendUrl = isProduction ? required("FRONTEND_URL") : (process.env.FRONTEND_URL ?? "http://localhost:5173");
 if (nodeEnv === "development" && databaseUrl) assertLocalDevelopmentDatabaseUrl(databaseUrl);
-const parsedFrontendUrl = new URL(frontendUrl);
-const frontendOrigins = new Set([parsedFrontendUrl.origin]);
-
-if (!["http:", "https:"].includes(parsedFrontendUrl.protocol)) {
-  throw new Error("FRONTEND_URL must use http or https.");
-}
-if (!isProduction && ["localhost", "127.0.0.1"].includes(parsedFrontendUrl.hostname)) {
-  const loopbackAlias = new URL(parsedFrontendUrl);
-  loopbackAlias.hostname = parsedFrontendUrl.hostname === "localhost" ? "127.0.0.1" : "localhost";
-  frontendOrigins.add(loopbackAlias.origin);
-}
-if (isProduction && parsedFrontendUrl.protocol !== "https:") {
-  throw new Error("FRONTEND_URL must use HTTPS in production.");
-}
+const { frontendUrl: parsedFrontendUrl, frontendOrigins } = resolveFrontendOrigins(frontendUrl, isProduction);
 if (isProduction && databaseUrl && !databaseUrl.startsWith("mysql://")) {
   throw new Error("DATABASE_URL must be a MySQL connection URL in production.");
 }
@@ -80,8 +68,8 @@ export const config = {
   msg91AuthKey,
   msg91OtpTemplateId,
   databaseUrl,
-  frontendUrl: parsedFrontendUrl.origin,
-  frontendOrigins: [...frontendOrigins],
+  frontendUrl: parsedFrontendUrl,
+  frontendOrigins,
   port: parsePort(process.env.PORT),
   trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
   initialSetupSecret: process.env.INITIAL_SETUP_SECRET?.trim(),
