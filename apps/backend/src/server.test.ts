@@ -79,6 +79,18 @@ describe("public API security and contracts", () => {
 
     expect(response.status).toBe(204);
     expect(response.headers["cache-control"]).toBe("private, no-store");
+    expect(response.headers["access-control-allow-origin"]).toBe(config.frontendUrl);
+    expect(response.headers["access-control-allow-credentials"]).toBe("true");
+  });
+
+  it("does not reflect untrusted origins in preflight responses", async () => {
+    const response = await request(app)
+      .options("/auth/login")
+      .set("Origin", "https://untrusted.example")
+      .set("Access-Control-Request-Method", "POST");
+
+    expect(response.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(response.headers["access-control-allow-credentials"]).toBeUndefined();
   });
 
   it("allows the equivalent loopback frontend origin without allowing arbitrary origins", async () => {
@@ -103,6 +115,23 @@ describe("public API security and contracts", () => {
 
     expect(rejected.status).toBe(403);
     expect(rejected.body.error.code).toBe("ORIGIN_NOT_ALLOWED");
+    expect(rejected.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+
+  it("rejects state-changing requests without an Origin header in Production", async () => {
+    const originalIsProduction = config.isProduction;
+    config.isProduction = true;
+
+    try {
+      const response = await request(app)
+        .post("/auth/login")
+        .send({ email: "not-an-email", password: "short" });
+
+      expect(response.status).toBe(403);
+      expect(response.body.error.code).toBe("ORIGIN_REQUIRED");
+    } finally {
+      config.isProduction = originalIsProduction;
+    }
   });
 
   it("adds no-store cache protection to API error responses", async () => {
