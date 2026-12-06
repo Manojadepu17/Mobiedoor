@@ -79,6 +79,18 @@ describe("public API security and contracts", () => {
 
     expect(response.status).toBe(204);
     expect(response.headers["cache-control"]).toBe("private, no-store");
+    expect(response.headers["access-control-allow-origin"]).toBe(config.frontendUrl);
+    expect(response.headers["access-control-allow-credentials"]).toBe("true");
+  });
+
+  it("does not reflect untrusted origins in preflight responses", async () => {
+    const response = await request(app)
+      .options("/auth/login")
+      .set("Origin", "https://untrusted.example")
+      .set("Access-Control-Request-Method", "POST");
+
+    expect(response.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(response.headers["access-control-allow-credentials"]).toBeUndefined();
   });
 
   it("allows the equivalent loopback frontend origin without allowing arbitrary origins", async () => {

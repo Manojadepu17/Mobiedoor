@@ -1,24 +1,12 @@
 import "dotenv/config";
-import { resolveFrontendOrigins } from "./frontend-origins.js";
+import { resolveDeploymentEnvironment, resolveFrontendOrigins } from "./frontend-origins.js";
 
 const nodeEnv = process.env.NODE_ENV ?? "development";
 if (!["development", "test", "production"].includes(nodeEnv)) {
   throw new Error("NODE_ENV must be development, test, or production.");
 }
 const isProduction = nodeEnv === "production";
-const deploymentEnvironment = process.env.DEPLOYMENT_ENV?.trim() || (isProduction ? undefined : nodeEnv);
-if (!deploymentEnvironment) {
-  throw new Error("DEPLOYMENT_ENV is required when NODE_ENV=production.");
-}
-if (!["development", "test", "preview", "production"].includes(deploymentEnvironment)) {
-  throw new Error("DEPLOYMENT_ENV must be development, test, preview, or production.");
-}
-if (isProduction && !["preview", "production"].includes(deploymentEnvironment)) {
-  throw new Error("DEPLOYMENT_ENV must be preview or production when NODE_ENV=production.");
-}
-if (!isProduction && ["preview", "production"].includes(deploymentEnvironment)) {
-  throw new Error("Preview and Production deployments must use NODE_ENV=production.");
-}
+const deploymentEnvironment = resolveDeploymentEnvironment(nodeEnv, process.env.DEPLOYMENT_ENV);
 
 function required(name: string) {
   const value = process.env[name]?.trim();
