@@ -103,6 +103,23 @@ describe("public API security and contracts", () => {
 
     expect(rejected.status).toBe(403);
     expect(rejected.body.error.code).toBe("ORIGIN_NOT_ALLOWED");
+    expect(rejected.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+
+  it("rejects state-changing requests without an Origin header in Production", async () => {
+    const originalIsProduction = config.isProduction;
+    config.isProduction = true;
+
+    try {
+      const response = await request(app)
+        .post("/auth/login")
+        .send({ email: "not-an-email", password: "short" });
+
+      expect(response.status).toBe(403);
+      expect(response.body.error.code).toBe("ORIGIN_REQUIRED");
+    } finally {
+      config.isProduction = originalIsProduction;
+    }
   });
 
   it("adds no-store cache protection to API error responses", async () => {
