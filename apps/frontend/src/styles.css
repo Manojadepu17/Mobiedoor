@@ -421,17 +421,102 @@ h2 { font-size: clamp(30px, 4vw, 46px); line-height: 1.1; letter-spacing: -.06em
 
 :root {
   color: #17233c;
-  background: #fbfcfe;
+  background: var(--brand-paper);
   --brand-navy: #111d38;
   --brand-blue: #2759d8;
   --brand-green: #27885b;
   --brand-ink: #17233c;
   --brand-muted: #657187;
   --brand-line: #e3e8f0;
-  --brand-paper: #fbfcfe;
+  --brand-paper: #F5F7FC;
 }
 html { scroll-behavior: smooth; scroll-padding-top: 96px; }
 body { color: var(--brand-ink); background: var(--brand-paper); }
+.hero-carousel .hero-availability {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 7px 11px;
+  border: 1px solid rgba(203, 222, 255, .34);
+  border-radius: 999px;
+  background: linear-gradient(110deg, rgba(164, 208, 255, .17), rgba(211, 199, 255, .14) 54%, rgba(175, 229, 255, .16));
+  box-shadow: 0 0 14px rgba(110, 169, 255, .12);
+  color: #f1f6ff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow: hidden;
+  white-space: nowrap;
+  animation: hero-availability-glow 4s ease-in-out infinite;
+}
+.hero-availability::after {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 20%, rgba(255, 255, 255, .04) 36%, rgba(232, 241, 255, .25) 50%, rgba(255, 255, 255, .04) 64%, transparent 80%);
+  background-size: 220% 100%;
+  background-position: 100% 0;
+  content: "";
+  pointer-events: none;
+  animation: hero-availability-shimmer 5.8s ease-in-out infinite;
+}
+.hero-availability-live {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  border: 1px solid rgba(137, 239, 216, .24);
+  border-radius: 999px;
+  background: rgba(110, 222, 195, .1);
+  color: #a3f0dc;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .12em;
+  line-height: 1;
+}
+.hero-availability-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  background: #91efd4;
+  box-shadow: 0 0 8px rgba(145, 239, 212, .55);
+  animation: hero-availability-pulse 1.8s ease-in-out infinite;
+}
+.hero-availability-text { position: relative; z-index: 1; }
+@keyframes hero-availability-pulse {
+  0%, 100% { opacity: .8; transform: scale(.88); }
+  50% { opacity: 1; transform: scale(1.12); }
+}
+@keyframes hero-availability-glow {
+  0%, 100% { box-shadow: 0 0 12px rgba(110, 169, 255, .1); }
+  50% { box-shadow: 0 0 19px rgba(142, 183, 255, .21); }
+}
+@keyframes hero-availability-shimmer {
+  0%, 16% { background-position: 100% 0; }
+  58%, 100% { background-position: -100% 0; }
+}
+@media (min-width: 601px) and (max-width: 1024px) {
+  .hero-carousel .hero-availability { margin-bottom: 12px; }
+}
+@media (max-width: 520px) {
+  .hero-carousel .hero-availability { gap: 5px; margin-bottom: 10px; padding: 6px 7px; font-size: 9px; }
+  .hero-availability-live { gap: 4px; padding: 3px 5px; font-size: 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-carousel .hero-availability,
+  .hero-availability::after,
+  .hero-availability-dot { animation: none; }
+  .hero-availability::after { display: none; }
+}
 .container { width: min(1240px, calc(100% - 64px)); }
 h1, h2, h3 { color: var(--brand-navy); }
 .site-header { position: sticky; top: 0; background: #fbfcfeeb; border-color: #e3e8f0; box-shadow: 0 2px 14px #111d3808; backdrop-filter: blur(16px); }

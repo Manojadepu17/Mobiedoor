@@ -191,7 +191,7 @@ function ShopByCategory() {
 }
 
 function FooterContactLink() {
-  return <Link className="footer-contact-link" to="/contact"><Mail size={16} aria-hidden="true" /><span>Contact our team</span><ArrowRight size={15} aria-hidden="true" /></Link>;
+  return <a className="footer-contact-link" href="mailto:office@mobedoor.com"><Mail size={16} aria-hidden="true" /><span>office@mobedoor.com</span><ArrowRight size={15} aria-hidden="true" /></a>;
 }
 
 function Header() {
@@ -622,6 +622,8 @@ const heroPromotions = [
   },
 ];
 
+const availableCities = ["Hyderabad", "Karimnagar"];
+
 function HomeHero() {
   const [activeSlide, setActiveSlide] = useState(0);
   const [isHovered, setIsHovered] = useState(false);
@@ -709,6 +711,10 @@ function HomeHero() {
           <div className="container hero-grid">
             <div className="hero-copy" aria-live={index === activeSlide ? "polite" : undefined}>
               <p className="eyebrow light">{slide.eyebrow}</p>
+              <p className="hero-availability">
+                <span className="hero-availability-live"><span className="hero-availability-dot" aria-hidden="true" />LIVE</span>
+                <span className="hero-availability-text">Now available in {availableCities.join(", ")}...</span>
+              </p>
               <h1>{slide.title}</h1>
               <div className="hero-actions">
                 <Button to={categoryHref(slide.category, categories)}>Shop now</Button>
