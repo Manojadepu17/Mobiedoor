@@ -1,4 +1,5 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
+import { SeoManager } from "./seo";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -1353,4 +1354,4 @@ function App() { return <Routes><Route path="/login" element={<Login />} /><Rout
 
 function AdminProductEdit() { const { productId } = useParams(); return <AdminProductForm productId={productId} />; }
 
-createRoot(document.getElementById("root")!).render(<StrictMode><QueryClientProvider client={queryClient}><BrowserRouter><App /></BrowserRouter></QueryClientProvider></StrictMode>);
+createRoot(document.getElementById("root")!).render(<StrictMode><QueryClientProvider client={queryClient}><BrowserRouter><SeoManager /><App /></BrowserRouter></QueryClientProvider></StrictMode>);
