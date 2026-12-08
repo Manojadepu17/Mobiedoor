@@ -1,6 +1,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { HOME_DESCRIPTION, IT_DESCRIPTION, resolveSeoMetadata } from "./seo";
+import {
+  HOME_DESCRIPTION,
+  IT_DESCRIPTION,
+  ORGANIZATION_SCHEMA,
+  resolveSeoMetadata,
+} from "./seo";
 
 describe("SEO route metadata", () => {
   it("uses the approved home metadata and preferred canonical URL", () => {
@@ -12,6 +17,21 @@ describe("SEO route metadata", () => {
       description: HOME_DESCRIPTION,
       canonical: "https://www.mobedoor.com/",
       robots: "index, follow",
+    });
+  });
+
+  describe("Organization JSON-LD", () => {
+    it("preserves the approved organization details and includes only the official Instagram profile", () => {
+      expect(ORGANIZATION_SCHEMA).toEqual({
+        "@context": "https://schema.org",
+        "@type": "Organization",
+        name: "Mobedoor",
+        legalName: "MOB-E-DOOR Technologies Private Limited",
+        url: "https://www.mobedoor.com/",
+        description: HOME_DESCRIPTION,
+        logo: "https://cdn.corenexis.com/f/4qi65m9f.jpeg",
+        sameAs: ["https://www.instagram.com/mob_e_door"],
+      });
     });
   });
 

@@ -4,12 +4,25 @@ import { useLocation } from "react-router-dom";
 const SITE_URL = "https://www.mobedoor.com";
 const COMPANY_NAME = "MOB-E-DOOR Technologies Private Limited";
 const HOME_TITLE = "MOB-E-DOOR Technologies Private Limited | Official Website";
+const ORGANIZATION_LOGO = "https://cdn.corenexis.com/f/4qi65m9f.jpeg";
+const INSTAGRAM_PROFILE = "https://www.instagram.com/mob_e_door";
 
 export const HOME_DESCRIPTION =
   "MOB-E-DOOR Technologies Private Limited brings technology and convenience together through pre-owned electronics, mobile resale and device trade-in services. Discover smarter ways to buy and sell with Mobedoor at www.mobedoor.com.";
 
 export const IT_DESCRIPTION =
   "MOB-E-DOOR Technologies Private Limited is committed to advancing businesses through comprehensive IT services, innovative software solutions and emerging technologies. From digital product development to intelligent technology integration, we create impactful solutions that simplify operations, enhance experiences and support sustainable digital growth.";
+
+export const ORGANIZATION_SCHEMA = {
+  "@context": "https://schema.org",
+  "@type": "Organization",
+  name: "Mobedoor",
+  legalName: COMPANY_NAME,
+  url: `${SITE_URL}/`,
+  description: HOME_DESCRIPTION,
+  logo: ORGANIZATION_LOGO,
+  sameAs: [INSTAGRAM_PROFILE],
+} as const;
 
 const PAGE_METADATA: Record<string, { title: string; description: string }> = {
   "/": {
@@ -142,15 +155,6 @@ function removeCanonical() {
 }
 
 function setOrganizationSchema() {
-  const schema = {
-    "@context": "https://schema.org",
-    "@type": "Organization",
-    name: "Mobedoor",
-    legalName: COMPANY_NAME,
-    url: `${SITE_URL}/`,
-    description: HOME_DESCRIPTION,
-  };
-
   let script = document.getElementById(
     "mobedoor-organization-schema",
   ) as HTMLScriptElement | null;
@@ -162,7 +166,7 @@ function setOrganizationSchema() {
     document.head.appendChild(script);
   }
 
-  script.textContent = JSON.stringify(schema);
+  script.textContent = JSON.stringify(ORGANIZATION_SCHEMA);
 }
 
 export function SeoManager() {

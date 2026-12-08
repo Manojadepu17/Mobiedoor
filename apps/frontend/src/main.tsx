@@ -1,5 +1,6 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
 import { SeoManager } from "./seo";
+import { ITServicesSection } from "./it-services-section";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -942,7 +943,35 @@ const serviceSteps: Array<{ num: string; title: string; text: string; icon: Luci
   { num: "03", title: "Restore", text: "Our technicians clean, repair and prepare every device with a focus on reliability, not just appearance.", icon: Wrench },
   { num: "04", title: "Redistribute", text: "We match verified technology with people who value quality, access and a smarter way to buy.", icon: Truck },
 ];
-function Services() { return <><PageIntro eyebrow="What we do" title="The full journey of a better device." text="From first inspection to the moment it reaches a new owner, we combine thoughtful operations with genuine technical care." /><section className="section"><div className="container service-list">{serviceSteps.map(({ num, title, text, icon: Icon }) => <article className="service-row" key={num}><span className="service-number">{num}</span><div className="service-row-icon"><Icon size={25} /></div><div><h2>{title}</h2><p>{text}</p></div><ChevronRight className="row-arrow" /></article>)}</div></section><section className="cta-band"><div className="container cta-band-inner"><div><p className="eyebrow light">Ready to make a difference?</p><h2>Let’s keep good technology moving.</h2></div><Button to="/contact" variant="outline">Start a conversation</Button></div></section></>; }
+function Services() {
+  return <>
+    <PageIntro
+      eyebrow="What we do"
+      title="The full journey of a better device."
+      text="From first inspection to the moment it reaches a new owner, we combine thoughtful operations with genuine technical care."
+    />
+    <section className="section">
+      <div className="container service-list">
+        {serviceSteps.map(({ num, title, text, icon: Icon }) => <article className="service-row" key={num}>
+          <span className="service-number">{num}</span>
+          <div className="service-row-icon"><Icon size={25} /></div>
+          <div><h2>{title}</h2><p>{text}</p></div>
+          <ChevronRight className="row-arrow" />
+        </article>)}
+      </div>
+    </section>
+    <ITServicesSection />
+    <section className="cta-band">
+      <div className="container cta-band-inner">
+        <div>
+          <p className="eyebrow light">Ready to make a difference?</p>
+          <h2>Let’s keep good technology moving.</h2>
+        </div>
+        <Button to="/contact" variant="outline">Start a conversation</Button>
+      </div>
+    </section>
+  </>;
+}
 
 function Products() {
   const [searchParams, setSearchParams] = useSearchParams();
